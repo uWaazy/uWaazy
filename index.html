@@ -60,9 +60,10 @@ a{color:inherit;text-decoration:none}
 .frame>iframe{position:absolute;inset:0;width:100%;height:100%;border:0;background:transparent;color-scheme:dark}
 .frame.embed .track-view{display:none}
 .track-view{height:100%;display:flex;align-items:center;gap:20px;padding:10px 14px 6px 18px;min-width:0;background:var(--player-bg)}
-.track-art{position:relative;overflow:hidden;width:114px;height:114px;flex:none;border-radius:20px;background:var(--card2);box-shadow:0 12px 34px rgba(0,0,0,.5);isolation:isolate}
+.track-art{position:relative;overflow:hidden;width:114px;height:114px;flex:none;border-radius:20px;background:var(--card2);box-shadow:0 12px 34px rgba(0,0,0,.5);isolation:isolate;transform:translateZ(0)}
 .ta-cover{transition:opacity .4s;position:absolute;inset:0;background:center/cover no-repeat;display:grid;place-items:center;font-size:34px;color:#4a5170}
-.ta-canvas{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;border-radius:inherit;opacity:0;transition:opacity .45s ease;pointer-events:none;z-index:1}
+.track-art.has-canvas .ta-cover{opacity:0}
+.ta-canvas{position:absolute;inset:-1px;width:calc(100% + 2px);height:calc(100% + 2px);object-fit:cover;transform:scale(1.02);opacity:0;transition:opacity .45s ease;pointer-events:none;z-index:1}
 .ta-canvas.on{opacity:1}
 .ta-np{position:absolute;left:var(--np-ax,-3px);top:var(--np-ay,-3px);width:var(--np-w,540px);height:var(--np-h,140px);border:0;background:transparent;color-scheme:dark;
   transform:scale(var(--np-s,.88));transform-origin:0 0;pointer-events:none;opacity:0;transition:opacity .5s}
@@ -652,7 +653,7 @@ const NP_URL='https://widget.nowplaying.site/NCHtxlyDh553sEwM';
 const NP={lastLive:0,lf:null,key:'',canvasUrl:'',busy:false,off:false,mode:(Q.get('player')||'auto').toLowerCase()};
 const musicLive=()=>Date.now()-NP.lastLive<45e3;
 const npNum=k=>{const v=parseFloat(Q.get(k));return isNaN(v)?null:v};
-function clearCanvas(){document.querySelectorAll('#track-art .ta-canvas').forEach(v=>{try{v.pause()}catch{}v.remove()});NP.canvasUrl=''}
+function clearCanvas(){$('track-art')?.classList.remove('has-canvas');document.querySelectorAll('#track-art .ta-canvas').forEach(v=>{try{v.pause()}catch{}v.remove()});NP.canvasUrl=''}
 function setCanvas(url){
   if(NP.off)return;
   if(!url){clearCanvas();return}
@@ -669,7 +670,7 @@ function setCanvas(url){
   v.playsInline=true;
   v.setAttribute('muted','');
   v.setAttribute('playsinline','');
-  v.oncanplay=()=>{v.classList.add('on');v.play().catch(()=>{})};
+  v.oncanplay=()=>{v.classList.add('on');art.classList.add('has-canvas');v.play().catch(()=>{})};
   v.onerror=()=>{if(NP.canvasUrl===url)clearCanvas()};
   art.append(v);
 }
