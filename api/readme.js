@@ -705,6 +705,28 @@ async function renderSvg(lang, { fresh = false, theme = 'dark' } = {}) {
     return node;
   }).join('');
 
+  const wrapTrackTitle = raw => {
+    const s = String(raw ?? '').trim() || '—';
+    if (s.length <= 24) return [s];
+    const words = s.split(/\s+/);
+    let l1 = '', i = 0;
+    while (i < words.length) {
+      const next = l1 ? `${l1} ${words[i]}` : words[i];
+      if (next.length > 26 && l1) break;
+      l1 = next;
+      i++;
+    }
+    const rest = words.slice(i).join(' ');
+    return rest ? [trunc(l1, 27), trunc(rest, 27)] : [trunc(l1, 27)];
+  };
+  const trackLines = wrapTrackTitle(track.title);
+  const trackTitleSvg = trackLines.length > 1
+    ? `<text x="168" y="184" fill="${C.textStrong}" font-size="19" font-weight="700">${esc(trackLines[0])}</text>
+    <text x="168" y="207" fill="${C.textStrong}" font-size="19" font-weight="700">${esc(trackLines[1])}</text>
+    <text x="168" y="230" fill="${C.artist}" font-size="15" font-weight="600">${esc(trunc(track.artist, 32))}</text>`
+    : `<text x="168" y="191" fill="${C.textStrong}" font-size="21" font-weight="700">${esc(trackLines[0])}</text>
+    <text x="168" y="217" fill="${C.artist}" font-size="15.5" font-weight="600">${esc(trunc(track.artist, 32))}</text>`;
+
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="760" height="816" viewBox="0 0 760 816" fill="none">
   <defs>
     <linearGradient id="avRing" x1="0" y1="0" x2="1" y2="1">
@@ -767,8 +789,7 @@ async function renderSvg(lang, { fresh = false, theme = 'dark' } = {}) {
       <rect class="eq-b4" x="183" y="149" width="3" height="11" rx="1.5" fill="${C.liveText}"/>
     ` : ''}
     <text x="${isMusicLive ? 193 : 168}" y="159" fill="${isMusicLive ? C.liveText : C.muted}" font-size="10.5" font-weight="700" letter-spacing="1.3">${isMusicLive ? (pt ? 'OUVINDO AGORA' : 'LISTENING NOW') : (pt ? 'ÚLTIMA MÚSICA' : 'LAST TRACK')}</text>
-    <text x="168" y="193" fill="${C.textStrong}" font-size="26" font-weight="700">${esc(trunc(track.title, 21))}</text>
-    <text x="168" y="220" fill="${C.artist}" font-size="17" font-weight="600">${esc(trunc(track.artist, 28))}</text>
+    ${trackTitleSvg}
   </g>
 
   ${pillsSvg}
