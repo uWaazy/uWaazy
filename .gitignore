@@ -1,0 +1,13 @@
+.env
+.env.*
+!docs/.env.example
+.vercel
+node_modules
+.DS_Store
+/docs/SETUP.md
+.antigravity
+.agents
+__pycache__/
+*.pyc
+*.zip
+tools/.lb-import-checkpoint.json

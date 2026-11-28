@@ -9,6 +9,20 @@ const LB_BASE = 'https://api.listenbrainz.org/1';
 const STATSFM_BASE = 'https://api.stats.fm/api/v1';
 const UA = 'uWaazy-hub/1.6';
 
+const envClean = v => String(v || '').trim().replace(/^["'`]+|["'`]+$/g, '').trim();
+let R_URL = envClean(process.env.UPSTASH_REDIS_REST_URL || process.env.KV_REST_API_URL);
+if (R_URL && !/^https?:\/\//i.test(R_URL)) R_URL = 'https://' + R_URL;
+R_URL = R_URL.replace(/\/+$/, '');
+const R_TOK = envClean(process.env.UPSTASH_REDIS_REST_TOKEN || process.env.KV_REST_API_TOKEN);
+
+async function rcmd(...cmds) {
+  if (!R_URL || !R_TOK) return null;
+  try {
+    const r = await fetch(R_URL + '/pipeline', { method: 'POST', headers: { Authorization: `Bearer ${R_TOK}` }, body: JSON.stringify(cmds), signal: AbortSignal.timeout(1500) });
+    return r.ok ? (await r.json()).map(x => x.result) : null;
+  } catch { return null; }
+}
+
 const memCache = new Map();
 async function withCache(key, ttlMs, fn) {
   const hit = memCache.get(key);
@@ -16,6 +30,29 @@ async function withCache(key, ttlMs, fn) {
   const value = await fn();
   memCache.set(key, { at: Date.now(), value });
   return value;
+}
+
+async function withSharedCache(key, ttlMs, fn, isValid = v => !!v) {
+  const hit = memCache.get(key);
+  if (hit && Date.now() - hit.at < ttlMs) return hit.value;
+  const rkey = `hub:music:${key}`;
+  const [raw] = (await rcmd(['GET', rkey])) || [];
+  if (raw && typeof raw === 'string') {
+    try {
+      const parsed = JSON.parse(raw);
+      if (isValid(parsed)) {
+        memCache.set(key, { at: Date.now(), value: parsed });
+        return parsed;
+      }
+    } catch {}
+  }
+  const value = await fn();
+  if (isValid(value)) {
+    memCache.set(key, { at: Date.now(), value });
+    rcmd(['SET', rkey, JSON.stringify(value), 'EX', Math.max(30, Math.round(ttlMs / 1000))]).catch(() => {});
+    return value;
+  }
+  return hit?.value || value;
 }
 
 const norm = s => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]/g, '');
@@ -456,7 +493,7 @@ async function getLastfm({ forceLb = false } = {}) {
   const recentPromise = getLastfmRecent({ forceLb: useLb });
   const aggregatesPromise = useLb
     ? getListenBrainzAggregates()
-    : withCache(`lf-agg:${LASTFM_USER}`, 180e3, async () => {
+    : withSharedCache(`lf-agg:${LASTFM_USER}`, 180e3, async () => {
     const [userData, tracks7d, albums7d, artists7d, albums6m, albumsAll, tracksAll, artists1y, artistsAll, lovedData, sfUser] = await Promise.all([
       safeLastfm('user.getInfo'),
       safeLastfm('user.getTopTracks', { period: '7day', limit: 1 }),
@@ -714,7 +751,7 @@ async function getStatsfm() {
   const profileUrl = `https://stats.fm/${encodeURIComponent(STAT_USER || 'uwaazy')}`;
   if (!STAT_USER) return { configured: false, album: null, slides: [], profile: profileUrl };
 
-  return withCache(`sf-agg:${STAT_USER}`, 180e3, async () => {
+  return withSharedCache(`sf-agg:${STAT_USER}`, 180e3, async () => {
     const uEnc = encodeURIComponent(STAT_USER);
     const dayAgo = Date.now() - 86400 * 1000;
     const sevenDaysAgo = Date.now() - 7 * 86400 * 1000;
