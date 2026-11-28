@@ -73,7 +73,6 @@ async function toDataUri(url) {
   const baseUrl = url.startsWith('http') ? url : `${PROD_ORIGIN}/${url.replace(/^\/+/, '')}`;
   const smallUrl = baseUrl
     .replace(/\/\d+x\d+bb\.(jpg|png|webp)/i, '/100x100bb.$1')
-    .replace(/\/i\/u\/300x300\//i, '/i/u/174s/')
     .replace(/(i\.scdn\.co\/image\/)ab67616d0000b273/i, '$1ab67616d00004851')
     .replace(/(i\.scdn\.co\/image\/)ab6761610000e5eb/i, '$1ab6761610000f178')
     .replace(/(image\.tmdb\.org\/t\/p\/)w(?:342|500|780|original)/i, '$1w92')

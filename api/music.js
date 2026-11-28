@@ -159,6 +159,23 @@ async function findStatsfmTrack(title, artist) {
   return tracks.find(t => !nArtist || (t.artists || []).some(a => norm(a.name) === nArtist || norm(a.name).includes(nArtist) || nArtist.includes(norm(a.name)))) || tracks[0] || null;
 }
 
+async function resolveCanvasUrl(spotifyId, title = '', artist = '') {
+  const key = spotifyId ? `canvas:id:${spotifyId}` : `canvas:q:${norm(artist)}|${norm(title)}`;
+  if (!spotifyId && !title) return null;
+  return withCache(key, 6 * 3600e3, async () => {
+    let tid = spotifyId || null;
+    if (!tid && title) {
+      const qs = new URLSearchParams({ title, artist });
+      const s = await safeJson(`https://canvas.nowplaying.site/api/search?${qs}`, 3000);
+      tid = typeof s?.trackId === 'string' && s.trackId ? s.trackId : null;
+    }
+    if (!tid) return null;
+    const c = await safeJson(`https://canvas.nowplaying.site/api/canvas/${encodeURIComponent(tid)}`, 3000);
+    const url = c?.canvasesList?.[0]?.canvasUrl;
+    return typeof url === 'string' && url.startsWith('https://') ? url : null;
+  });
+}
+
 async function getTrackContext(track, isLive = false) {
   if (!track || !track.title) return null;
   const cacheKey = `ctx:${norm(track.artist)}|${norm(track.title)}`;
@@ -177,14 +194,16 @@ async function getTrackContext(track, isLive = false) {
     const sfTrackId = sfTrack?.id || null;
     const sfAlbumId = sfTrack?.albums?.[0]?.id || null;
     const sfArtistId = sfTrack?.artists?.[0]?.id || null;
+    const spTrackId = sfTrack?.externalIds?.spotify?.[0] || null;
     const uEnc = encodeURIComponent(STAT_USER);
 
-    const [tAsc, tStats, alStats, arAsc, lfAlbumRes] = await Promise.all([
+    const [tAsc, tStats, alStats, arAsc, lfAlbumRes, canvasUrl] = await Promise.all([
       sfTrackId && STAT_USER ? safeJson(`${STATSFM_BASE}/users/${uEnc}/streams/tracks/${sfTrackId}?order=asc&limit=1`, 5000) : null,
       sfTrackId && STAT_USER ? safeJson(`${STATSFM_BASE}/users/${uEnc}/streams/tracks/${sfTrackId}/stats`, 5000) : null,
       sfAlbumId && STAT_USER ? safeJson(`${STATSFM_BASE}/users/${uEnc}/streams/albums/${sfAlbumId}/stats`, 5000) : null,
       sfArtistId && STAT_USER ? safeJson(`${STATSFM_BASE}/users/${uEnc}/streams/artists/${sfArtistId}?order=asc&limit=1`, 5000) : null,
-      LASTFM_KEY && albumName && track.artist ? safeLastfm('album.getInfo', { artist: track.artist, album: albumName, username: LASTFM_USER, autocorrect: 1 }) : null
+      LASTFM_KEY && albumName && track.artist ? safeLastfm('album.getInfo', { artist: track.artist, album: albumName, username: LASTFM_USER, autocorrect: 1 }) : null,
+      resolveCanvasUrl(spTrackId, track.title, track.artist)
     ]);
 
     const sfTrackPlays = Number(tStats?.items?.count ?? tStats?.item?.count ?? 0) || 0;
@@ -201,6 +220,7 @@ async function getTrackContext(track, isLive = false) {
       artist: track.artist,
       album: albumName || null,
       image: coverImg,
+      canvasUrl: canvasUrl || null,
       loved,
       firstListenAt: firstTrackIso,
       trackPlays,
@@ -416,9 +436,15 @@ async function getLastfmRecent({ forceLb = false } = {}) {
   }
   const track = recent.lastTrack;
   const trackInfo = await getTrackContext(track, recent.live);
-  if (track && !track.image) {
-    track.image = trackInfo?.image || await resolveMediaImage('track', track.title, track.artist);
-    if (recent.current && !recent.current.image) recent.current.image = track.image;
+  if (track) {
+    if (!track.image) {
+      track.image = trackInfo?.image || await resolveMediaImage('track', track.title, track.artist);
+      if (recent.current && !recent.current.image) recent.current.image = track.image;
+    }
+    if (trackInfo?.canvasUrl) {
+      track.canvasUrl = trackInfo.canvasUrl;
+      if (recent.current) recent.current.canvasUrl = trackInfo.canvasUrl;
+    }
   }
   return { ...recent, trackInfo };
 }
