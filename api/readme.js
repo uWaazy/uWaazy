@@ -70,26 +70,30 @@ async function toDataUri(url) {
   if (!url || typeof url !== 'string') return '';
   if (url.startsWith('data:')) return url;
   if (url.startsWith('assets/logo')) return getLogoDataUri();
-  const fullUrl = (url.startsWith('http') ? url : `${PROD_ORIGIN}/${url.replace(/^\/+/, '')}`)
+  const baseUrl = url.startsWith('http') ? url : `${PROD_ORIGIN}/${url.replace(/^\/+/, '')}`;
+  const smallUrl = baseUrl
     .replace(/\/\d+x\d+bb\.(jpg|png|webp)/i, '/100x100bb.$1')
     .replace(/\/i\/u\/300x300\//i, '/i/u/174s/')
     .replace(/(i\.scdn\.co\/image\/)ab67616d0000b273/i, '$1ab67616d00004851')
     .replace(/(i\.scdn\.co\/image\/)ab6761610000e5eb/i, '$1ab6761610000f178')
-    .replace(/(image\.tmdb\.org\/t\/p\/)w(?:342|500|780|original)/i, '$1w92');
-  const hit = imgMemo.get(fullUrl);
-  if (hit && Date.now() - hit.at < 30 * 60e3) return hit.val;
-  try {
-    const r = await fetch(fullUrl, { headers: { 'User-Agent': UA }, signal: AbortSignal.timeout(2500) });
-    if (!r.ok) return '';
-    const ct = (r.headers.get('content-type') || 'image/jpeg').split(';')[0].trim();
-    const buf = Buffer.from(await r.arrayBuffer());
-    if (!buf.length || buf.length > 500000) return '';
-    const val = `data:${ct};base64,${buf.toString('base64')}`;
-    imgMemo.set(fullUrl, { at: Date.now(), val });
-    return val;
-  } catch {
-    return '';
+    .replace(/(image\.tmdb\.org\/t\/p\/)w(?:342|500|780|original)/i, '$1w92')
+    .replace(/(cdn2\.steamgriddb\.com\/)grid\/([a-f0-9]+)\.(?:png|jpg|jpeg|webp)/i, '$1thumb/$2.jpg');
+  const candidates = smallUrl !== baseUrl ? [smallUrl, baseUrl] : [baseUrl];
+  for (const candidate of candidates) {
+    const hit = imgMemo.get(candidate);
+    if (hit && Date.now() - hit.at < 30 * 60e3) return hit.val;
+    try {
+      const r = await fetch(candidate, { headers: { 'User-Agent': UA }, signal: AbortSignal.timeout(2500) });
+      if (!r.ok) continue;
+      const ct = (r.headers.get('content-type') || 'image/jpeg').split(';')[0].trim();
+      const buf = Buffer.from(await r.arrayBuffer());
+      if (!buf.length || buf.length > 1500000) continue;
+      const val = `data:${ct};base64,${buf.toString('base64')}`;
+      imgMemo.set(candidate, { at: Date.now(), val });
+      return val;
+    } catch {}
   }
+  return '';
 }
 
 async function runInternal(handlerFn, query = {}) {
@@ -689,10 +693,8 @@ async function renderSvg(lang, { fresh = false, theme = 'dark' } = {}) {
 
   <text x="102" y="65" fill="${C.text}" font-size="30" font-weight="700" letter-spacing="6">W ∆ G N E R .</text>
 
-  <rect x="536" y="36" width="202" height="38" rx="12" fill="${C.cardFill2}" stroke="${C.stroke}"/>
-  <rect x="540" y="40" width="82" height="30" rx="9" fill="${C.cardFill}" stroke="${C.stroke}"/>
-  <text x="581" y="59" text-anchor="middle" fill="${C.text}" font-size="12.5" font-weight="600">uWaazy</text>
-  <text x="678" y="59" text-anchor="middle" fill="${C.muted}" font-size="12.5" font-weight="600">Kanye vs Taylor</text>
+  <rect x="598" y="38" width="140" height="34" rx="11" fill="${C.cardFill}" stroke="${C.stroke}"/>
+  <text x="668" y="59" text-anchor="middle" fill="${C.muted}" font-size="11.5" font-weight="600" class="mono">uwaazy.vercel.app ↗</text>
 
   <line x1="22" y1="96" x2="738" y2="96" stroke="${C.line}"/>
 
