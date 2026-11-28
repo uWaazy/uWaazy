@@ -74,6 +74,16 @@ add('Last.fm', async () => {
   return warn(r.json?.message || 'HTTP ' + r.status);
 });
 
+add('ListenBrainz', async () => {
+  const user = env.LISTENBRAINZ_USER || 'wagnersilva17';
+  const r = await http(`https://api.listenbrainz.org/1/user/${encodeURIComponent(user)}/listen-count`);
+  if (net(r)) return net(r);
+  const count = r.json?.payload?.count;
+  if (r.status === 200 && count != null) return ok(`acessivel (${Number(count).toLocaleString('pt-BR')} listens)`);
+  if (r.status === 404) return bad('usuario nao encontrado');
+  return warn('HTTP ' + r.status);
+});
+
 add('stats.fm', async () => {
   if (!env.STATSFM_USER_ID) return skip('faltando no .env local: STATSFM_USER_ID');
   const r = await http(`https://api.stats.fm/api/v1/users/${encodeURIComponent(env.STATSFM_USER_ID)}`);

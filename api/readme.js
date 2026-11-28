@@ -6,11 +6,9 @@ import activityHandler from './activity.js';
 
 const PROD_ORIGIN = 'https://uwaazy.vercel.app';
 const UA = 'uWaazy-hub-svg/1.5';
-const FRESH_MS = 8000;
-const DEADLINE_MS = 1600;
-const IMG_BUDGET_MS = 1200;
-const STALE_FIRST_MS = 45000;
-const LAST_GOOD_TTL = 6 * 3600;
+const IMG_BUDGET_MS = 1400;
+const IMG_BUDGET_FRESH_MS = 4500;
+const LAST_GOOD_TTL = 7 * 86400;
 const CHUNK = 380000;
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
@@ -109,8 +107,8 @@ async function runInternal(handlerFn, query = {}) {
 }
 
 const endpointMemo = new Map();
-async function fetchEndpoint(handlerFn, fallbackPath, query = {}) {
-  const internal = await Promise.race([runInternal(handlerFn, query), sleep(2200).then(() => ({ ok: false, data: null, timedOut: true }))]);
+async function fetchEndpoint(handlerFn, fallbackPath, query = {}, timeoutMs = 2200) {
+  const internal = await Promise.race([runInternal(handlerFn, query), sleep(timeoutMs).then(() => ({ ok: false, data: null, timedOut: true }))]);
   if (internal.ok && internal.data && !internal.data.error && !internal.data.lastfm?.error) {
     endpointMemo.set(fallbackPath, { at: Date.now(), data: internal.data });
     return internal.data;
@@ -118,7 +116,7 @@ async function fetchEndpoint(handlerFn, fallbackPath, query = {}) {
   const memo = endpointMemo.get(fallbackPath);
   if (memo && Date.now() - memo.at < 10 * 60e3) return memo.data;
   try {
-    const r = await fetch(`${PROD_ORIGIN}${fallbackPath}`, { headers: { 'User-Agent': UA }, signal: AbortSignal.timeout(2200) });
+    const r = await fetch(`${PROD_ORIGIN}${fallbackPath}`, { headers: { 'User-Agent': UA }, signal: AbortSignal.timeout(timeoutMs) });
     if (r.ok) {
       const prod = await r.json();
       if (fallbackPath === '/api/music') {
@@ -199,9 +197,10 @@ function fmtArtistDuration(iso, lang = 'pt') {
   return lang === 'pt' ? `${w} ${w === 1 ? 'semana' : 'semanas'}` : `${w} ${w === 1 ? 'wk' : 'wks'}`;
 }
 
-function buildSlideLabels(slide, isLf, lang = 'pt') {
+function buildSlideLabels(slide, isLf, lang = 'pt', isLb = false) {
   const pt = lang === 'pt';
   if (isLf) {
+    const out = (() => {
     switch (slide.kind) {
       case 'total':
         return {
@@ -266,6 +265,15 @@ function buildSlideLabels(slide, isLf, lang = 'pt') {
       default:
         return { label: 'Last.fm', title: slide.title || '—', meta: '' };
     }
+    })();
+    if (isLb) {
+      return {
+        label: out.label.replace(/^Last\.fm/, 'ListenBrainz').replace(/scrobbles/gi, 'listens'),
+        title: out.title.replace(/scrobbles/gi, 'listens'),
+        meta: out.meta.replace(/scrobbles/gi, 'listens')
+      };
+    }
+    return out;
   } else {
     const hrs = slide.durationMs ? `${(slide.durationMs / 3600000).toFixed(1)}h` : '';
     switch (slide.kind) {
@@ -383,13 +391,15 @@ function buildSlideLabels(slide, isLf, lang = 'pt') {
   }
 }
 
-async function renderSvg(lang) {
+async function renderSvg(lang, { fresh = false } = {}) {
   const pt = lang === 'pt';
+  const epTimeout = fresh ? 4500 : 2200;
+  const imgBudget = fresh ? IMG_BUDGET_FRESH_MS : IMG_BUDGET_MS;
 
   const [music, simkl, activity, gh] = await Promise.all([
-    fetchEndpoint(musicHandler, '/api/music'),
-    fetchEndpoint(simklHandler, `/api/simkl?lang=${lang}`, { lang }),
-    fetchEndpoint(activityHandler, '/api/activity'),
+    fetchEndpoint(musicHandler, '/api/music', {}, epTimeout),
+    fetchEndpoint(simklHandler, `/api/simkl?lang=${lang}`, { lang }, epTimeout),
+    fetchEndpoint(activityHandler, '/api/activity', {}, epTimeout),
     fetchGithubSummary()
   ]);
 
@@ -429,7 +439,7 @@ async function renderSvg(lang) {
     Promise.all(uniqueUrls.map(async u => {
       uriMap.set(u, await toDataUri(u));
     })),
-    sleep(IMG_BUDGET_MS)
+    sleep(imgBudget)
   ]);
 
   const logoUri = getLogoDataUri();
@@ -457,14 +467,15 @@ async function renderSvg(lang) {
     }
   }
 
+  const isLb = lf.provider === 'listenbrainz';
   function renderChipSlidesSvg(slides, isLf, x, y) {
-    const accent = isLf ? '#ff5a5f' : '#1ed760';
+    const accent = isLf ? (isLb ? '#eb743b' : '#ff5a5f') : '#1ed760';
     const list = slides.length ? slides : [{ kind: isLf ? 'album6m' : 'album', title: '—', artist: '' }];
     const count = list.length;
     const clsPrefix = isLf ? 'lfs' : 'sfs';
 
     const itemsSvg = list.map((s, idx) => {
-      const info = buildSlideLabels(s, isLf, lang);
+      const info = buildSlideLabels(s, isLf, lang, isLb);
       const imgUri = uriMap.get(s.image) || logoUri;
       const clipId = `clip-${clsPrefix}-${idx}`;
       return `
@@ -711,17 +722,19 @@ const PLACEHOLDER = lang => `<svg xmlns="http://www.w3.org/2000/svg" width="760"
 export default async function handler(req, res) {
   if (req.method !== 'GET') return res.status(405).end();
   const lang = (req.query?.lang || 'pt').toLowerCase().startsWith('en') ? 'en' : 'pt';
+  const isFresh = req.query?.fresh === '1';
   const send = (svg, policy) => {
     res.setHeader('Content-Type', 'image/svg+xml; charset=utf-8');
     res.setHeader('Cache-Control', policy);
     return res.status(200).send(svg);
   };
-  const CACHE_POLICY = 'public, max-age=0, s-maxage=30, stale-while-revalidate=30, must-revalidate';
+  const CACHE_POLICY = 'public, max-age=0, s-maxage=30, stale-while-revalidate=600';
+  const NO_STORE = 'no-store, max-age=0';
 
-  const triggerBackgroundRender = () => {
+  const triggerBackgroundRender = (fresh = false) => {
     let job = inflight.get(lang);
     if (!job) {
-      job = renderSvg(lang)
+      job = renderSvg(lang, { fresh })
         .then(async svg => {
           svgMem.set(lang, { at: Date.now(), svg });
           await saveLastGood(lang, svg);
@@ -735,22 +748,32 @@ export default async function handler(req, res) {
   };
 
   const FRESH_THRESHOLD_MS = 25000;
+  if (isFresh) {
+    const svg = await Promise.race([triggerBackgroundRender(true).catch(() => null), sleep(8500).then(() => null)]);
+    if (svg) return send(svg, NO_STORE);
+    const memHit = svgMem.get(lang);
+    if (memHit?.svg) return send(memHit.svg, NO_STORE);
+    const redisHit = await Promise.race([loadLastGood(lang), sleep(900).then(() => null)]);
+    if (redisHit?.svg) return send(redisHit.svg, NO_STORE);
+    return send(PLACEHOLDER(lang), NO_STORE);
+  }
+
   const memHit = svgMem.get(lang);
-  if (memHit && Date.now() - memHit.at < FRESH_THRESHOLD_MS) {
+  if (memHit?.svg) {
+    if (Date.now() - memHit.at >= FRESH_THRESHOLD_MS) triggerBackgroundRender(false);
     return send(memHit.svg, CACHE_POLICY);
   }
 
-  const redisHit = await Promise.race([loadLastGood(lang), sleep(350).then(() => null)]);
-  if (redisHit && redisHit.svg && Date.now() - (redisHit.at || 0) < FRESH_THRESHOLD_MS) {
+  const redisHit = await Promise.race([loadLastGood(lang), sleep(900).then(() => null)]);
+  if (redisHit?.svg) {
     svgMem.set(lang, redisHit);
+    if (Date.now() - (redisHit.at || 0) >= FRESH_THRESHOLD_MS) triggerBackgroundRender(false);
     return send(redisHit.svg, CACHE_POLICY);
   }
 
-  const job = triggerBackgroundRender();
-  const svg = await Promise.race([job.catch(() => null), sleep(3600).then(() => null)]);
+  const job = triggerBackgroundRender(false);
+  const svg = await Promise.race([job.catch(() => null), sleep(2500).then(() => null)]);
   if (svg) return send(svg, CACHE_POLICY);
 
-  if (memHit?.svg) return send(memHit.svg, CACHE_POLICY);
-  if (redisHit?.svg) return send(redisHit.svg, CACHE_POLICY);
-  return send(PLACEHOLDER(lang), CACHE_POLICY);
+  return send(PLACEHOLDER(lang), NO_STORE);
 }

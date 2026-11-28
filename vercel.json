@@ -37,7 +37,7 @@
       "headers": [
         {
           "key": "Cache-Control",
-          "value": "public, max-age=0, s-maxage=30, stale-while-revalidate=30, must-revalidate"
+          "value": "public, max-age=0, s-maxage=30, stale-while-revalidate=600"
         }
       ]
     },
@@ -46,7 +46,7 @@
       "headers": [
         {
           "key": "Cache-Control",
-          "value": "public, max-age=0, s-maxage=30, stale-while-revalidate=30, must-revalidate"
+          "value": "public, max-age=0, s-maxage=30, stale-while-revalidate=600"
         }
       ]
     }

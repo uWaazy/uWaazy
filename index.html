@@ -766,7 +766,8 @@ const ROT={
   lf:{slides:[],idx:0,hover:false,timer:0},
   sf:{slides:[],idx:0,hover:false,timer:0}
 };
-function formatLfSlide(s){
+function formatLfSlide(s,isLb=false){
+  const out=(()=>{
   switch(s.kind){
     case 'total':
       return {label:T('lfTotalLabel'),value:`${nf(s.plays)} ${T('scrobbles')}`,meta:[s.title,s.subtitle].filter(Boolean).join(' · '),image:s.image,url:s.url,round:true};
@@ -791,6 +792,13 @@ function formatLfSlide(s){
     default:
       return {label:T('lfTop'),value:s.title||'—',meta:s.artist||'',image:s.image,url:s.url,round:false};
   }
+  })();
+  if(isLb){
+    out.label=String(out.label||'').replace(/^Last\.fm/,'ListenBrainz').replace(/scrobbles/gi,'listens');
+    out.value=String(out.value||'').replace(/scrobbles/gi,'listens');
+    out.meta=String(out.meta||'').replace(/scrobbles/gi,'listens');
+  }
+  return out;
 }
 function formatSfSlide(s){
   const hrs=s.durationMs?`${(s.durationMs/3600000).toFixed(1)} ${T('hListened')}`:null;
@@ -894,12 +902,13 @@ function initTexts(){
 }
 function renderMusic(data){
   const lf=data?.lastfm||{},sf=data?.statsfm||{};
+  const isLb=lf.provider==='listenbrainz';
   if(lf.error){
     $('lf-label').textContent=T('lfApiErr');$('lf-value').textContent=String(lf.error).slice(0,38);$('lf-meta').textContent=T('lfApiHint');
   }else if(Array.isArray(lf.slides)&&lf.slides.length){
-    setupRotator('lf',lf.slides.map(formatLfSlide),0);
+    setupRotator('lf',lf.slides.map(s=>formatLfSlide(s,isLb)),0);
   }else if(lf.album){
-    setupRotator('lf',[formatLfSlide({kind:'album6m',...lf.album})],0);
+    setupRotator('lf',[formatLfSlide({kind:'album6m',...lf.album},isLb)],0);
   }else{
     $('lf-value').textContent=T('noAlbum');$('lf-meta').textContent=T('noScrobblesFound');
   }

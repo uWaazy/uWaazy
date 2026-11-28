@@ -1,7 +1,10 @@
 const LASTFM_USER = (process.env.LASTFM_USER || process.env.LASTFM_USERNAME || 'WagnerSilva17').trim();
 const LASTFM_KEY = (process.env.LASTFM_API_KEY || '').trim();
+const LB_USER = (process.env.LISTENBRAINZ_USER || 'wagnersilva17').trim();
+const MUSIC_PROVIDER = (process.env.MUSIC_PROVIDER || '').trim().toLowerCase();
 const STAT_USER = (process.env.STATSFM_USER_ID || 'uwaazy').trim();
 const LASTFM_URL = 'https://ws.audioscrobbler.com/2.0/';
+const LB_BASE = 'https://api.listenbrainz.org/1';
 const STATSFM_BASE = 'https://api.stats.fm/api/v1';
 const UA = 'uWaazy-hub/1.6';
 
@@ -213,35 +216,170 @@ async function getTrackContext(track, isLive = false) {
   });
 }
 
-async function getLastfmRecent() {
-  let recent = { live: false, current: null, lastTrack: null };
-  try {
-    const recentData = await lastfm('user.getRecentTracks', { limit: 2 });
-    recent = normalizeRecent(recentData);
-  } catch (err) {
-    if (!STAT_USER) throw err;
-    const uEnc = encodeURIComponent(STAT_USER);
-    const [cur, rec] = await Promise.all([
-      safeJson(`${STATSFM_BASE}/users/${uEnc}/streams/current`, 4500),
-      safeJson(`${STATSFM_BASE}/users/${uEnc}/streams/recent?limit=1`, 4500)
-    ]);
-    const curTr = cur?.item?.track;
-    const recItem = rec?.items?.[0];
-    const recTr = recItem?.track || curTr;
-    const mapSf = (t, endIso) => t ? ({
-      title: t.name || '',
-      artist: t.artists?.[0]?.name || '',
-      album: t.albums?.[0]?.name || '',
-      image: t.albums?.[0]?.image || t.artists?.[0]?.image || null,
-      url: t.id ? `https://stats.fm/track/${t.id}` : null,
-      date: endIso ? Math.floor(new Date(endIso).getTime() / 1000) : null
-    }) : null;
-    const live = Boolean(cur?.item?.isPlaying && curTr);
-    recent = {
-      live,
-      current: live ? mapSf(curTr, cur?.item?.date) : null,
-      lastTrack: mapSf(live ? curTr : recTr, live ? cur?.item?.date : recItem?.endTime)
+const lbCover = (caaMbid, caaId) => (caaMbid && caaId ? `https://archive.org/download/mbid-${caaMbid}/mbid-${caaMbid}-${caaId}_thumb250.jpg` : null);
+
+async function getListenBrainzRecent() {
+  if (!LB_USER) return null;
+  const uEnc = encodeURIComponent(LB_USER);
+  const [npRes, recRes] = await Promise.all([
+    safeJson(`${LB_BASE}/user/${uEnc}/playing-now`, 4500),
+    safeJson(`${LB_BASE}/user/${uEnc}/listens?count=2`, 4500)
+  ]);
+  const mapLb = item => {
+    const md = item?.track_metadata;
+    if (!md?.track_name) return null;
+    const mm = md.mbid_mapping || {};
+    const title = md.track_name || '';
+    const artist = md.artist_name || '';
+    const album = md.release_name || '';
+    const img = lbCover(mm.caa_release_mbid || mm.release_mbid, mm.caa_id);
+    return {
+      title,
+      artist,
+      album,
+      image: img,
+      url: `https://listenbrainz.org/user/${uEnc}`,
+      date: item.listened_at ? Number(item.listened_at) : null
     };
+  };
+  const npItem = npRes?.payload?.listens?.[0] || null;
+  const recItem = recRes?.payload?.listens?.[0] || null;
+  const current = npItem ? mapLb(npItem) : null;
+  const latest = recItem ? mapLb(recItem) : null;
+  if (!current && !latest) return null;
+  return { live: !!current, current, lastTrack: current || latest, provider: 'listenbrainz' };
+}
+
+async function getListenBrainzAggregates() {
+  if (!LB_USER) throw new Error('LISTENBRAINZ_USER missing');
+  return withCache(`lb-agg:${LB_USER}`, 180e3, async () => {
+    const uEnc = encodeURIComponent(LB_USER);
+    const profileBase = `https://listenbrainz.org/user/${uEnc}`;
+    const [countRes, tr7dRes, al7dRes, ar7dRes, al6mRes, alAllRes, trAllRes, ar1yRes, arAllRes, lovedRes, sfUser] = await Promise.all([
+      safeJson(`${LB_BASE}/user/${uEnc}/listen-count`, 5000),
+      safeJson(`${LB_BASE}/stats/user/${uEnc}/recordings?range=week&count=1`, 5000),
+      safeJson(`${LB_BASE}/stats/user/${uEnc}/releases?range=week&count=1`, 5000),
+      safeJson(`${LB_BASE}/stats/user/${uEnc}/artists?range=week&count=1`, 5000),
+      safeJson(`${LB_BASE}/stats/user/${uEnc}/releases?range=half_yearly&count=1`, 5000),
+      safeJson(`${LB_BASE}/stats/user/${uEnc}/releases?range=all_time&count=1`, 5000),
+      safeJson(`${LB_BASE}/stats/user/${uEnc}/recordings?range=all_time&count=1`, 5000),
+      safeJson(`${LB_BASE}/stats/user/${uEnc}/artists?range=year&count=1`, 5000),
+      safeJson(`${LB_BASE}/stats/user/${uEnc}/artists?range=all_time&count=1`, 5000),
+      safeJson(`${LB_BASE}/feedback/user/${uEnc}/get-feedback?score=1&count=1&metadata=true`, 5000),
+      STAT_USER ? safeJson(`${STATSFM_BASE}/users/${encodeURIComponent(STAT_USER)}`, 5000) : null
+    ]);
+
+    const totalScrobbles = Number(countRes?.payload?.count || 0) || 0;
+    const profileImg = sfUser?.item?.image || 'assets/logo.webp';
+    const topTrack7d = tr7dRes?.payload?.recordings?.[0] || null;
+    const topAlbum7d = al7dRes?.payload?.releases?.[0] || null;
+    const topArtist7d = ar7dRes?.payload?.artists?.[0] || null;
+    const topAlbum = al6mRes?.payload?.releases?.[0] || null;
+    const topAlbumAll = alAllRes?.payload?.releases?.[0] || null;
+    const topTrack = trAllRes?.payload?.recordings?.[0] || null;
+    const topArtist1y = ar1yRes?.payload?.artists?.[0] || null;
+    const topArtistAll = arAllRes?.payload?.artists?.[0] || null;
+    const lovedTotal = Number(lovedRes?.total_count || 0) || 0;
+    const lastLovedMd = lovedRes?.feedback?.[0]?.track_metadata || null;
+
+    const [tr7dImg, al7dImg, ar7dImg, albumImg, alAllImg, trackImg, art1yImg, artAllImg, lovedImg] = await Promise.all([
+      topTrack7d ? (lbCover(topTrack7d.caa_release_mbid, topTrack7d.caa_id) || resolveMediaImage('track', topTrack7d.track_name, topTrack7d.artist_name)) : null,
+      topAlbum7d ? (lbCover(topAlbum7d.caa_release_mbid, topAlbum7d.caa_id) || resolveMediaImage('album', topAlbum7d.release_name, topAlbum7d.artist_name)) : null,
+      topArtist7d ? resolveMediaImage('artist', topArtist7d.artist_name) : null,
+      topAlbum ? (lbCover(topAlbum.caa_release_mbid, topAlbum.caa_id) || resolveMediaImage('album', topAlbum.release_name, topAlbum.artist_name)) : null,
+      topAlbumAll ? (lbCover(topAlbumAll.caa_release_mbid, topAlbumAll.caa_id) || resolveMediaImage('album', topAlbumAll.release_name, topAlbumAll.artist_name)) : null,
+      topTrack ? (lbCover(topTrack.caa_release_mbid, topTrack.caa_id) || resolveMediaImage('track', topTrack.track_name, topTrack.artist_name)) : null,
+      topArtist1y ? resolveMediaImage('artist', topArtist1y.artist_name) : null,
+      topArtistAll ? resolveMediaImage('artist', topArtistAll.artist_name) : null,
+      lastLovedMd?.track_name ? resolveMediaImage('track', lastLovedMd.track_name, lastLovedMd.artist_name) : null
+    ]);
+
+    const slides = [];
+    if (totalScrobbles > 0) {
+      slides.push({ kind: 'total', title: LB_USER, subtitle: `@${LB_USER}`, plays: totalScrobbles, image: profileImg, url: profileBase });
+    }
+    if (topTrack7d) {
+      slides.push({ kind: 'track7d', title: topTrack7d.track_name || '', artist: topTrack7d.artist_name || '', plays: Number(topTrack7d.listen_count || 0), image: tr7dImg || profileImg, url: `${profileBase}/reports/?range=week` });
+    }
+    if (topAlbum7d) {
+      slides.push({ kind: 'album7d', title: topAlbum7d.release_name || '', artist: topAlbum7d.artist_name || '', plays: Number(topAlbum7d.listen_count || 0), image: al7dImg || profileImg, url: `${profileBase}/reports/?range=week` });
+    }
+    if (topArtist7d) {
+      slides.push({ kind: 'artist7d', title: topArtist7d.artist_name || '', artist: '', plays: Number(topArtist7d.listen_count || 0), image: ar7dImg || profileImg, url: `${profileBase}/reports/?range=week` });
+    }
+    if (topAlbum) {
+      slides.push({ kind: 'album6m', title: topAlbum.release_name || '', artist: topAlbum.artist_name || '', plays: Number(topAlbum.listen_count || 0), image: albumImg || profileImg, url: `${profileBase}/reports/?range=half_yearly` });
+    }
+    if (topAlbumAll) {
+      slides.push({ kind: 'albumAll', title: topAlbumAll.release_name || '', artist: topAlbumAll.artist_name || '', plays: Number(topAlbumAll.listen_count || 0), image: alAllImg || profileImg, url: `${profileBase}/reports/?range=all_time` });
+    }
+    if (topTrack) {
+      slides.push({ kind: 'trackAll', title: topTrack.track_name || '', artist: topTrack.artist_name || '', plays: Number(topTrack.listen_count || 0), image: trackImg || profileImg, url: `${profileBase}/reports/?range=all_time` });
+    }
+    if (topArtist1y) {
+      slides.push({ kind: 'artist1y', title: topArtist1y.artist_name || '', artist: '', plays: Number(topArtist1y.listen_count || 0), image: art1yImg || profileImg, url: `${profileBase}/reports/?range=year` });
+    }
+    if (topArtistAll) {
+      slides.push({ kind: 'artistAll', title: topArtistAll.artist_name || '', artist: '', plays: Number(topArtistAll.listen_count || 0), image: artAllImg || profileImg, url: `${profileBase}/reports/?range=all_time` });
+    }
+    if (lovedTotal > 0 || totalScrobbles > 0) {
+      slides.push({ kind: 'loved', title: lastLovedMd?.track_name || LB_USER, artist: lastLovedMd?.artist_name || '', lovedCount: lovedTotal, plays: totalScrobbles, image: lovedImg || profileImg, url: `${profileBase}/taste` });
+    }
+
+    return {
+      provider: 'listenbrainz',
+      totalScrobbles,
+      lovedTotal,
+      profileImage: profileImg,
+      album: topAlbum ? { title: topAlbum.release_name || '', artist: topAlbum.artist_name || '', plays: Number(topAlbum.listen_count || 0), image: albumImg || profileImg, url: `${profileBase}/reports/?range=half_yearly` } : null,
+      slides,
+      profile: profileBase
+    };
+  });
+}
+
+async function getLastfmRecent({ forceLb = false } = {}) {
+  let recent = { live: false, current: null, lastTrack: null, provider: 'lastfm' };
+  let failed = forceLb || MUSIC_PROVIDER === 'listenbrainz';
+  if (!failed) {
+    try {
+      const recentData = await lastfm('user.getRecentTracks', { limit: 2 });
+      recent = { ...normalizeRecent(recentData), provider: 'lastfm' };
+    } catch {
+      failed = true;
+    }
+  }
+  if (failed) {
+    const lbRecent = await getListenBrainzRecent().catch(() => null);
+    if (lbRecent) {
+      recent = lbRecent;
+    } else if (STAT_USER) {
+      const uEnc = encodeURIComponent(STAT_USER);
+      const [cur, rec] = await Promise.all([
+        safeJson(`${STATSFM_BASE}/users/${uEnc}/streams/current`, 4500),
+        safeJson(`${STATSFM_BASE}/users/${uEnc}/streams/recent?limit=1`, 4500)
+      ]);
+      const curTr = cur?.item?.track;
+      const recItem = rec?.items?.[0];
+      const recTr = recItem?.track || curTr;
+      const mapSf = (t, endIso) => t ? ({
+        title: t.name || '',
+        artist: t.artists?.[0]?.name || '',
+        album: t.albums?.[0]?.name || '',
+        image: t.albums?.[0]?.image || t.artists?.[0]?.image || null,
+        url: t.id ? `https://stats.fm/track/${t.id}` : null,
+        date: endIso ? Math.floor(new Date(endIso).getTime() / 1000) : null
+      }) : null;
+      const live = Boolean(cur?.item?.isPlaying && curTr);
+      recent = {
+        live,
+        current: live ? mapSf(curTr, cur?.item?.date) : null,
+        lastTrack: mapSf(live ? curTr : recTr, live ? cur?.item?.date : recItem?.endTime),
+        provider: 'statsfm'
+      };
+    } else {
+      throw new Error('Last.fm and ListenBrainz unavailable');
+    }
   }
   const track = recent.lastTrack;
   const trackInfo = await getTrackContext(track, recent.live);
@@ -254,9 +392,12 @@ async function getLastfmRecent() {
 
 const firstEntry = v => Array.isArray(v) ? v[0] : v || null;
 
-async function getLastfm() {
-  const recentPromise = getLastfmRecent();
-  const aggregatesPromise = withCache(`lf-agg:${LASTFM_USER}`, 180e3, async () => {
+async function getLastfm({ forceLb = false } = {}) {
+  const useLb = forceLb || MUSIC_PROVIDER === 'listenbrainz' || !LASTFM_KEY;
+  const recentPromise = getLastfmRecent({ forceLb: useLb });
+  const aggregatesPromise = useLb
+    ? getListenBrainzAggregates()
+    : withCache(`lf-agg:${LASTFM_USER}`, 180e3, async () => {
     const [userData, tracks7d, albums7d, artists7d, albums6m, albumsAll, tracksAll, artists1y, artistsAll, lovedData, sfUser] = await Promise.all([
       safeLastfm('user.getInfo'),
       safeLastfm('user.getTopTracks', { period: '7day', limit: 1 }),
@@ -270,6 +411,10 @@ async function getLastfm() {
       safeLastfm('user.getLovedTracks', { limit: 1 }),
       STAT_USER ? safeJson(`${STATSFM_BASE}/users/${encodeURIComponent(STAT_USER)}`, 5000) : null
     ]);
+
+    if (!userData && !tracks7d && !albums6m && !artistsAll && LB_USER) {
+      return getListenBrainzAggregates();
+    }
 
     const u = userData?.user || {};
     const totalScrobbles = Number(u.playcount || 0) || 0;
@@ -748,15 +893,16 @@ export default async function handler(req, res) {
   res.setHeader('Cache-Control', 'no-store, max-age=0, must-revalidate');
   res.setHeader('CDN-Cache-Control', 'no-store');
   res.setHeader('Vercel-CDN-Cache-Control', 'no-store');
+  const forceLb = String(req.query?.provider || '').toLowerCase() === 'listenbrainz';
   if (req.query?.recent === '1') {
     try {
-      const recent = await getLastfmRecent();
+      const recent = await getLastfmRecent({ forceLb });
       return res.status(200).json({ lastfm: recent });
     } catch (error) {
       return res.status(502).json({ lastfm: { error: error?.message || 'Last.fm unavailable' } });
     }
   }
-  const [lastfmResult, statsfmResult] = await Promise.allSettled([getLastfm(), getStatsfm()]);
+  const [lastfmResult, statsfmResult] = await Promise.allSettled([getLastfm({ forceLb }), getStatsfm()]);
   return res.status(200).json({
     lastfm: lastfmResult.status === 'fulfilled' ? lastfmResult.value : { error: lastfmResult.reason?.message || 'Last.fm unavailable' },
     statsfm: statsfmResult.status === 'fulfilled' ? statsfmResult.value : { error: statsfmResult.reason?.message || 'stats.fm unavailable' }
