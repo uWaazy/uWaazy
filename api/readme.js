@@ -1,8 +1,18 @@
-import { readFileSync } from 'node:fs';
+import { readFileSync, writeFileSync, unlinkSync } from 'node:fs';
+import { execFile } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { gzipSync, gunzipSync } from 'node:zlib';
 import musicHandler, { getTrackContext } from './music.js';
 import simklHandler from './simkl.js';
 import activityHandler from './activity.js';
+
+let ffmpegBin = 'ffmpeg';
+try {
+  const mod = await import('@ffmpeg-installer/ffmpeg');
+  ffmpegBin = mod?.default?.path || mod?.path || 'ffmpeg';
+} catch {}
 
 const PROD_ORIGIN = 'https://uwaazy.vercel.app';
 const UA = 'uWaazy-hub-svg/1.5';
@@ -93,6 +103,47 @@ async function toDataUri(url) {
     } catch {}
   }
   return '';
+}
+
+async function canvasToWebpDataUri(canvasUrl) {
+  if (!canvasUrl || typeof canvasUrl !== 'string' || !canvasUrl.startsWith('https://')) return '';
+  const hash = createHash('sha1').update(canvasUrl).digest('hex').slice(0, 16);
+  const memKey = `canvas-webp:${hash}`;
+  const hit = imgMemo.get(memKey);
+  if (hit && Date.now() - hit.at < 30 * 60e3) return hit.val;
+  const rkey = `hub:canvas:webp:${hash}`;
+  const [cached] = (await rcmd(['GET', rkey])) || [];
+  if (cached && typeof cached === 'string' && cached.startsWith('data:image/webp;base64,')) {
+    imgMemo.set(memKey, { at: Date.now(), val: cached });
+    return cached;
+  }
+  const tmpFile = join(tmpdir(), `cv-${hash}-${Date.now()}.mp4`);
+  const tmpOut = join(tmpdir(), `cv-${hash}-${Date.now()}.webp`);
+  try {
+    const r = await fetch(canvasUrl, { headers: { 'User-Agent': UA }, signal: AbortSignal.timeout(2500) });
+    if (!r.ok) return '';
+    const mp4 = Buffer.from(await r.arrayBuffer());
+    if (!mp4.length || mp4.length > 4 * 1024 * 1024) return '';
+    writeFileSync(tmpFile, mp4);
+    await new Promise((resolve, reject) => {
+      execFile(ffmpegBin, [
+        '-y', '-i', tmpFile, '-t', '6', '-an',
+        '-vf', 'fps=10,scale=112:112:force_original_aspect_ratio=increase,crop=112:112',
+        '-c:v', 'libwebp', '-lossless', '0', '-q:v', '55', '-loop', '0', tmpOut
+      ], { timeout: 4500 }, err => (err ? reject(err) : resolve()));
+    });
+    const webp = readFileSync(tmpOut);
+    if (!webp.length || webp.length > 350000) return '';
+    const val = `data:image/webp;base64,${webp.toString('base64')}`;
+    imgMemo.set(memKey, { at: Date.now(), val });
+    rcmd(['SET', rkey, val, 'EX', LAST_GOOD_TTL]).catch(() => {});
+    return val;
+  } catch {
+    return '';
+  } finally {
+    try { unlinkSync(tmpFile); } catch {}
+    try { unlinkSync(tmpOut); } catch {}
+  }
 }
 
 async function runInternal(handlerFn, query = {}) {
@@ -475,6 +526,7 @@ async function renderSvg(lang, { fresh = false, theme = 'dark' } = {}) {
   };
   const ti = lf.trackInfo || null;
   const trackImgUrl = track?.image || ti?.image || '';
+  const canvasUrl = isMusicLive ? (track?.canvasUrl || ti?.canvasUrl || '') : '';
   const wLoc = (simkl?.i18n && simkl.i18n[lang]) || {};
   const wPosterUrl = wLoc.poster || simkl?.poster;
 
@@ -496,15 +548,20 @@ async function renderSvg(lang, { fresh = false, theme = 'dark' } = {}) {
   ];
   const uniqueUrls = [...new Set(urlsToFetch.filter(Boolean))];
   const uriMap = new Map();
+  let canvasUri = '';
+  const effectiveBudget = canvasUrl ? Math.max(imgBudget, 2600) : imgBudget;
   await Promise.race([
-    Promise.all(uniqueUrls.map(async u => {
-      uriMap.set(u, await toDataUri(u));
-    })),
-    sleep(imgBudget)
+    Promise.all([
+      ...uniqueUrls.map(async u => {
+        uriMap.set(u, await toDataUri(u));
+      }),
+      canvasUrl ? canvasToWebpDataUri(canvasUrl).then(v => { canvasUri = v || ''; }) : Promise.resolve()
+    ]),
+    sleep(effectiveBudget)
   ]);
 
   const logoUri = getLogoDataUri();
-  const trackUri = uriMap.get(trackImgUrl) || '';
+  const trackUri = canvasUri || uriMap.get(trackImgUrl) || '';
   const simklUri = uriMap.get(wPosterUrl) || '';
   const gameUri = uriMap.get(mainGame?.cover) || '';
   const game2Uri = uriMap.get(secondGame?.cover) || '';
