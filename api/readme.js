@@ -45,7 +45,7 @@ async function saveLastGood(lang, svg) {
   const parts = [];
   for (let i = 0; i < blob.length; i += CHUNK) parts.push(blob.slice(i, i + CHUNK));
   await Promise.all([
-    rcmd(['SET', `hub:readme:raw:${lang}`, svg, 'EX', LAST_GOOD_TTL]),
+    svg.length < 900000 ? rcmd(['SET', `hub:readme:raw:${lang}`, svg, 'EX', LAST_GOOD_TTL]) : rcmd(['DEL', `hub:readme:raw:${lang}`]),
     rcmd(['SET', `hub:readme:meta:${lang}`, JSON.stringify({ n: parts.length, at: Date.now() }), 'EX', LAST_GOOD_TTL]),
     ...parts.map((part, i) => rcmd(['SET', `hub:readme:part:${lang}:${i}`, part, 'EX', LAST_GOOD_TTL]))
   ]);
@@ -108,10 +108,10 @@ async function toDataUri(url) {
 async function canvasToWebpDataUri(canvasUrl) {
   if (!canvasUrl || typeof canvasUrl !== 'string' || !canvasUrl.startsWith('https://')) return '';
   const hash = createHash('sha1').update(canvasUrl).digest('hex').slice(0, 16);
-  const memKey = `canvas-webp:${hash}`;
+  const memKey = `canvas-webp2:${hash}`;
   const hit = imgMemo.get(memKey);
   if (hit && Date.now() - hit.at < 30 * 60e3) return hit.val;
-  const rkey = `hub:canvas:webp:${hash}`;
+  const rkey = `hub:canvas:webp2:${hash}`;
   const [cached] = (await rcmd(['GET', rkey])) || [];
   if (cached && typeof cached === 'string' && cached.startsWith('data:image/webp;base64,')) {
     imgMemo.set(memKey, { at: Date.now(), val: cached });
@@ -128,12 +128,12 @@ async function canvasToWebpDataUri(canvasUrl) {
     await new Promise((resolve, reject) => {
       execFile(ffmpegBin, [
         '-y', '-i', tmpFile, '-t', '6', '-an',
-        '-vf', 'fps=10,scale=112:112:force_original_aspect_ratio=increase,crop=112:112',
-        '-c:v', 'libwebp', '-lossless', '0', '-q:v', '55', '-loop', '0', tmpOut
-      ], { timeout: 4500 }, err => (err ? reject(err) : resolve()));
+        '-vf', 'fps=15,scale=224:224:force_original_aspect_ratio=increase:flags=lanczos,crop=224:224',
+        '-c:v', 'libwebp', '-lossless', '0', '-q:v', '78', '-compression_level', '4', '-loop', '0', tmpOut
+      ], { timeout: 5500 }, err => (err ? reject(err) : resolve()));
     });
     const webp = readFileSync(tmpOut);
-    if (!webp.length || webp.length > 350000) return '';
+    if (!webp.length || webp.length > 650000) return '';
     const val = `data:image/webp;base64,${webp.toString('base64')}`;
     imgMemo.set(memKey, { at: Date.now(), val });
     rcmd(['SET', rkey, val, 'EX', LAST_GOOD_TTL]).catch(() => {});
@@ -844,7 +844,7 @@ export default async function handler(req, res) {
     res.setHeader('Cache-Control', policy);
     return res.status(200).send(svg);
   };
-  const CACHE_POLICY = 'public, max-age=0, s-maxage=30, stale-while-revalidate=600';
+  const CACHE_POLICY = 'public, max-age=0, s-maxage=15, stale-while-revalidate=600';
   const NO_STORE = 'no-store, max-age=0';
 
   const triggerBackgroundRender = (fresh = false) => {
@@ -863,7 +863,7 @@ export default async function handler(req, res) {
     return job;
   };
 
-  const FRESH_THRESHOLD_MS = 25000;
+  const FRESH_THRESHOLD_MS = 15000;
   if (isFresh) {
     const svg = await Promise.race([triggerBackgroundRender(true).catch(() => null), sleep(8500).then(() => null)]);
     if (svg) return send(svg, NO_STORE);
