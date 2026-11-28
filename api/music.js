@@ -1,6 +1,7 @@
 const LASTFM_USER = (process.env.LASTFM_USER || process.env.LASTFM_USERNAME || 'WagnerSilva17').trim();
 const LASTFM_KEY = (process.env.LASTFM_API_KEY || '').trim();
 const LB_USER = (process.env.LISTENBRAINZ_USER || 'wagnersilva17').trim();
+const LB_TOKEN = (process.env.LISTENBRAINZ_TOKEN || '').trim();
 const MUSIC_PROVIDER = (process.env.MUSIC_PROVIDER || '').trim().toLowerCase();
 const STAT_USER = (process.env.STATSFM_USER_ID || 'uwaazy').trim();
 const LASTFM_URL = 'https://ws.audioscrobbler.com/2.0/';
@@ -217,13 +218,36 @@ async function getTrackContext(track, isLive = false) {
 }
 
 const lbCover = (caaMbid, caaId) => (caaMbid && caaId ? `https://archive.org/download/mbid-${caaMbid}/mbid-${caaMbid}-${caaId}_thumb250.jpg` : null);
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+async function lbJson(url, timeoutMs = 6500) {
+  const headers = { 'User-Agent': UA, ...(LB_TOKEN ? { Authorization: `Token ${LB_TOKEN}` } : {}) };
+  for (let i = 0; i < 2; i++) {
+    try {
+      const r = await fetch(url, { headers, signal: AbortSignal.timeout(timeoutMs) });
+      if (r.status === 429 || r.status === 503) {
+        if (i === 0) {
+          const reset = Number(r.headers.get('x-ratelimit-reset-in'));
+          await sleep(Math.min(2200, Math.max(400, (Number.isFinite(reset) && reset > 0 ? reset : 1) * 1000)));
+          continue;
+        }
+        return null;
+      }
+      if (!r.ok) return null;
+      return await r.json();
+    } catch {
+      if (i === 0) await sleep(350);
+    }
+  }
+  return null;
+}
 
 async function getListenBrainzRecent() {
   if (!LB_USER) return null;
   const uEnc = encodeURIComponent(LB_USER);
   const [npRes, recRes] = await Promise.all([
-    safeJson(`${LB_BASE}/user/${uEnc}/playing-now`, 4500),
-    safeJson(`${LB_BASE}/user/${uEnc}/listens?count=2`, 4500)
+    lbJson(`${LB_BASE}/user/${uEnc}/playing-now`, 5500),
+    lbJson(`${LB_BASE}/user/${uEnc}/listens?count=2`, 5500)
   ]);
   const mapLb = item => {
     const md = item?.track_metadata;
@@ -252,22 +276,27 @@ async function getListenBrainzRecent() {
 
 async function getListenBrainzAggregates() {
   if (!LB_USER) throw new Error('LISTENBRAINZ_USER missing');
-  return withCache(`lb-agg:${LB_USER}`, 180e3, async () => {
-    const uEnc = encodeURIComponent(LB_USER);
-    const profileBase = `https://listenbrainz.org/user/${uEnc}`;
-    const [countRes, tr7dRes, al7dRes, ar7dRes, al6mRes, alAllRes, trAllRes, ar1yRes, arAllRes, lovedRes, sfUser] = await Promise.all([
-      safeJson(`${LB_BASE}/user/${uEnc}/listen-count`, 5000),
-      safeJson(`${LB_BASE}/stats/user/${uEnc}/recordings?range=week&count=1`, 5000),
-      safeJson(`${LB_BASE}/stats/user/${uEnc}/releases?range=week&count=1`, 5000),
-      safeJson(`${LB_BASE}/stats/user/${uEnc}/artists?range=week&count=1`, 5000),
-      safeJson(`${LB_BASE}/stats/user/${uEnc}/releases?range=half_yearly&count=1`, 5000),
-      safeJson(`${LB_BASE}/stats/user/${uEnc}/releases?range=all_time&count=1`, 5000),
-      safeJson(`${LB_BASE}/stats/user/${uEnc}/recordings?range=all_time&count=1`, 5000),
-      safeJson(`${LB_BASE}/stats/user/${uEnc}/artists?range=year&count=1`, 5000),
-      safeJson(`${LB_BASE}/stats/user/${uEnc}/artists?range=all_time&count=1`, 5000),
-      safeJson(`${LB_BASE}/feedback/user/${uEnc}/get-feedback?score=1&count=1&metadata=true`, 5000),
-      STAT_USER ? safeJson(`${STATSFM_BASE}/users/${encodeURIComponent(STAT_USER)}`, 5000) : null
-    ]);
+  const cacheKey = `lb-agg:${LB_USER}`;
+  const hit = memCache.get(cacheKey);
+  if (hit && Date.now() - hit.at < 180e3) return hit.value;
+
+  const uEnc = encodeURIComponent(LB_USER);
+  const profileBase = `https://listenbrainz.org/user/${uEnc}`;
+  const [countRes, tr7dRes, al7dRes, ar7dRes, al6mRes] = await Promise.all([
+    lbJson(`${LB_BASE}/user/${uEnc}/listen-count`),
+    lbJson(`${LB_BASE}/stats/user/${uEnc}/recordings?range=week&count=1`),
+    lbJson(`${LB_BASE}/stats/user/${uEnc}/releases?range=week&count=1`),
+    lbJson(`${LB_BASE}/stats/user/${uEnc}/artists?range=week&count=1`),
+    lbJson(`${LB_BASE}/stats/user/${uEnc}/releases?range=half_yearly&count=1`)
+  ]);
+  const [alAllRes, trAllRes, ar1yRes, arAllRes, lovedRes, sfUser] = await Promise.all([
+    lbJson(`${LB_BASE}/stats/user/${uEnc}/releases?range=all_time&count=1`),
+    lbJson(`${LB_BASE}/stats/user/${uEnc}/recordings?range=all_time&count=1`),
+    lbJson(`${LB_BASE}/stats/user/${uEnc}/artists?range=year&count=1`),
+    lbJson(`${LB_BASE}/stats/user/${uEnc}/artists?range=all_time&count=1`),
+    lbJson(`${LB_BASE}/feedback/user/${uEnc}/get-feedback?score=1&count=1&metadata=true`),
+    STAT_USER ? safeJson(`${STATSFM_BASE}/users/${encodeURIComponent(STAT_USER)}`, 5000) : null
+  ]);
 
     const totalScrobbles = Number(countRes?.payload?.count || 0) || 0;
     const profileImg = sfUser?.item?.image || 'assets/logo.webp';
@@ -326,7 +355,7 @@ async function getListenBrainzAggregates() {
       slides.push({ kind: 'loved', title: lastLovedMd?.track_name || LB_USER, artist: lastLovedMd?.artist_name || '', lovedCount: lovedTotal, plays: totalScrobbles, image: lovedImg || profileImg, url: `${profileBase}/taste` });
     }
 
-    return {
+    const out = {
       provider: 'listenbrainz',
       totalScrobbles,
       lovedTotal,
@@ -335,7 +364,11 @@ async function getListenBrainzAggregates() {
       slides,
       profile: profileBase
     };
-  });
+    if (slides.length > 0 || totalScrobbles > 0) {
+      memCache.set(cacheKey, { at: Date.now(), value: out });
+      return out;
+    }
+    return hit?.value || out;
 }
 
 async function getLastfmRecent({ forceLb = false } = {}) {
