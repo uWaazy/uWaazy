@@ -14,7 +14,7 @@ jobs:
     steps:
       - name: Warm the README card and Hub APIs
         run: |
-          curl -fsS -m 25 -o /dev/null -w "readme-pt %{http_code} %{time_total}s\n" "https://uwaazy.vercel.app/api/readme?lang=pt&fresh=1" || true
-          curl -fsS -m 25 -o /dev/null -w "readme-en %{http_code} %{time_total}s\n" "https://uwaazy.vercel.app/api/readme?lang=en&fresh=1" || true
+          curl -fsS -m 25 -o /dev/null -w "readme-pt-dark %{http_code} %{time_total}s\n" "https://uwaazy.vercel.app/api/readme?lang=pt&theme=dark&fresh=1" || true
+          curl -fsS -m 25 -o /dev/null -w "readme-pt-light %{http_code} %{time_total}s\n" "https://uwaazy.vercel.app/api/readme?lang=pt&theme=light&fresh=1" || true
           curl -fsS -m 25 -o /dev/null -w "music %{http_code} %{time_total}s\n" "https://uwaazy.vercel.app/api/music" || true
           curl -fsS -m 25 -o /dev/null -w "simkl %{http_code} %{time_total}s\n" "https://uwaazy.vercel.app/api/simkl" || true

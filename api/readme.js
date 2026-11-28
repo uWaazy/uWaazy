@@ -391,8 +391,66 @@ function buildSlideLabels(slide, isLf, lang = 'pt', isLb = false) {
   }
 }
 
-async function renderSvg(lang, { fresh = false } = {}) {
+async function renderSvg(lang, { fresh = false, theme = 'dark' } = {}) {
   const pt = lang === 'pt';
+  const light = theme === 'light';
+  const C = light ? {
+    cardFill: 'rgba(0,0,0,0.03)',
+    cardFill2: 'rgba(0,0,0,0.02)',
+    slotFill: 'rgba(0,0,0,0.06)',
+    stroke: 'rgba(0,0,0,0.11)',
+    line: 'rgba(0,0,0,0.10)',
+    text: '#1f2328',
+    textStrong: '#1f2328',
+    muted: '#59636e',
+    artist: '#b45309',
+    link: '#0969da',
+    pillBg: 'rgba(0,0,0,0.06)',
+    pillText: '#24292f',
+    liveBg: 'rgba(26,127,55,0.12)',
+    liveText: '#1a7f37',
+    lfAccent: '#cf222e',
+    lbAccent: '#c2410c',
+    sfAccent: '#1a7f37',
+    dotIdle: 'rgba(0,0,0,0.18)',
+    avInner: '#ffffff',
+    stackBg: 'rgba(0,0,0,0.035)',
+    stackStroke: 'rgba(0,0,0,0.11)',
+    goldBg: 'rgba(180,83,9,0.10)',
+    goldStroke: 'rgba(180,83,9,0.35)',
+    goldText: '#92400e',
+    lovedBg: 'rgba(207,34,46,0.10)',
+    lovedStroke: 'rgba(207,34,46,0.45)',
+    lovedText: '#cf222e'
+  } : {
+    cardFill: 'rgba(255,255,255,0.035)',
+    cardFill2: 'rgba(255,255,255,0.022)',
+    slotFill: 'rgba(255,255,255,0.06)',
+    stroke: 'rgba(255,255,255,0.10)',
+    line: 'rgba(255,255,255,0.09)',
+    text: '#e8ecf5',
+    textStrong: '#ffffff',
+    muted: '#8a91a6',
+    artist: '#f5c518',
+    link: '#22d3ee',
+    pillBg: 'rgba(255,255,255,0.07)',
+    pillText: '#b9c0d4',
+    liveBg: 'rgba(52,211,153,0.14)',
+    liveText: '#34d399',
+    lfAccent: '#ff5a5f',
+    lbAccent: '#eb743b',
+    sfAccent: '#1ed760',
+    dotIdle: 'rgba(255,255,255,0.22)',
+    avInner: '#0d1117',
+    stackBg: 'rgba(255,255,255,0.045)',
+    stackStroke: 'rgba(255,255,255,0.11)',
+    goldBg: 'rgba(251,191,36,0.10)',
+    goldStroke: '#5b4413',
+    goldText: '#fbbf24',
+    lovedBg: 'rgba(255,59,92,0.14)',
+    lovedStroke: '#ff3b5c',
+    lovedText: '#ff6b84'
+  };
   const epTimeout = fresh ? 4500 : 2200;
   const imgBudget = fresh ? IMG_BUDGET_FRESH_MS : IMG_BUDGET_MS;
 
@@ -469,7 +527,7 @@ async function renderSvg(lang, { fresh = false } = {}) {
 
   const isLb = lf.provider === 'listenbrainz';
   function renderChipSlidesSvg(slides, isLf, x, y) {
-    const accent = isLf ? (isLb ? '#eb743b' : '#ff5a5f') : '#1ed760';
+    const accent = isLf ? (isLb ? C.lbAccent : C.lfAccent) : C.sfAccent;
     const list = slides.length ? slides : [{ kind: isLf ? 'album6m' : 'album', title: '—', artist: '' }];
     const count = list.length;
     const clsPrefix = isLf ? 'lfs' : 'sfs';
@@ -481,22 +539,22 @@ async function renderSvg(lang, { fresh = false } = {}) {
       return `
         <g class="${clsPrefix} ${clsPrefix}-${idx}">
           <defs><clipPath id="${clipId}"><rect x="${x + 10}" y="${y + 11}" width="56" height="56" rx="9"/></clipPath></defs>
-          <rect x="${x + 10}" y="${y + 11}" width="56" height="56" rx="9" fill="#0e1016"/>
+          <rect x="${x + 10}" y="${y + 11}" width="56" height="56" rx="9" fill="${C.slotFill}"/>
           ${imgUri ? `<image href="${imgUri}" x="${x + 10}" y="${y + 11}" width="56" height="56" preserveAspectRatio="xMidYMid slice" clip-path="url(#${clipId})"/>` : ''}
-          <text x="${x + 76}" y="${y + 25}" fill="#8a91a6" font-size="9.5" font-weight="500">${esc(trunc(info.label, 30))}</text>
+          <text x="${x + 76}" y="${y + 25}" fill="${C.muted}" font-size="9.5" font-weight="500">${esc(trunc(info.label, 30))}</text>
           <text x="${x + 76}" y="${y + 43}" fill="${accent}" font-size="12" font-weight="700">${esc(trunc(info.title, 22))}</text>
-          <text x="${x + 76}" y="${y + 59}" fill="#8a91a6" font-size="10">${esc(trunc(info.meta, 27))}</text>
+          <text x="${x + 76}" y="${y + 59}" fill="${C.muted}" font-size="10">${esc(trunc(info.meta, 27))}</text>
         </g>`;
     }).join('');
 
     const dotsSvg = count > 1 ? list.map((_, idx) => {
       const dx = x + 230 - (count * 7) + idx * 7;
-      return `<circle cx="${dx}" cy="${y + 70}" r="2" fill="#3a4157" class="${clsPrefix}-dot-${idx}"/>`;
+      return `<circle cx="${dx}" cy="${y + 70}" r="2" fill="${C.dotIdle}" class="${clsPrefix}-dot-${idx}"/>`;
     }).join('') : '';
 
     return `
       <g>
-        <rect x="${x}" y="${y}" width="238" height="78" rx="14" fill="#171a23" stroke="#222633"/>
+        <rect x="${x}" y="${y}" width="238" height="78" rx="14" fill="${C.cardFill}" stroke="${C.stroke}"/>
         ${itemsSvg}
         ${dotsSvg}
       </g>`;
@@ -521,8 +579,8 @@ async function renderSvg(lang, { fresh = false } = {}) {
     }
     css += `
       @keyframes ${prefix}Dot {
-        0%, ${ (stepPct - fadePct).toFixed(2) }% { fill: ${prefix === 'lfs' ? '#ff5a5f' : '#1ed760'}; }
-        ${ stepPct.toFixed(2) }%, 100% { fill: #3a4157; }
+        0%, ${ (stepPct - fadePct).toFixed(2) }% { fill: ${prefix === 'lfs' ? (isLb ? C.lbAccent : C.lfAccent) : C.sfAccent}; }
+        ${ stepPct.toFixed(2) }%, 100% { fill: ${C.dotIdle}; }
       }
     `;
     return css;
@@ -552,9 +610,9 @@ async function renderSvg(lang, { fresh = false } = {}) {
   const pillsSvg = pillItems.map(p => {
     const w = Math.max(54, p.text.length * 6.1 + 18);
     if (px + w > 492) return '';
-    const fill = p.loved ? 'rgba(255,59,92,0.14)' : p.gold ? 'rgba(251,191,36,0.1)' : '#171a23';
-    const stroke = p.loved ? '#ff3b5c' : p.gold ? '#5b4413' : '#262b3b';
-    const textCol = p.loved ? '#ff6b84' : p.gold ? '#fbbf24' : '#b9c0d4';
+    const fill = p.loved ? C.lovedBg : p.gold ? C.goldBg : C.cardFill;
+    const stroke = p.loved ? C.lovedStroke : p.gold ? C.goldStroke : C.stroke;
+    const textCol = p.loved ? C.lovedText : p.gold ? C.goldText : C.pillText;
     const node = `
       <g transform="translate(${px}, 256)">
         <rect x="0" y="0" width="${w.toFixed(0)}" height="22" rx="11" fill="${fill}" stroke="${stroke}" ${p.loved ? 'class="heart-pill"' : ''}/>
@@ -579,9 +637,9 @@ async function renderSvg(lang, { fresh = false } = {}) {
     const w = st.name.length * 6.8 + 28;
     const node = `
       <g transform="translate(${sx}, 764)">
-        <rect x="0" y="0" width="${w.toFixed(0)}" height="24" rx="7" fill="#171a23" stroke="#252a3a"/>
+        <rect x="0" y="0" width="${w.toFixed(0)}" height="24" rx="7" fill="${C.stackBg}" stroke="${C.stackStroke}"/>
         <circle cx="11" cy="12" r="4" fill="${st.col}"/>
-        <text x="20" y="15.5" fill="#e8ecf5" font-size="10.5" font-weight="600">${esc(st.name)}</text>
+        <text x="20" y="15.5" fill="${C.text}" font-size="10.5" font-weight="600">${esc(st.name)}</text>
       </g>`;
     sx += w + 8;
     return node;
@@ -624,37 +682,35 @@ async function renderSvg(lang, { fresh = false } = {}) {
     ${buildSlideKeyframes('sfs', sfSlidesRaw.length || 1, 2.5)}
   </style>
 
-  <rect x="1" y="1" width="758" height="814" rx="22" fill="#12141b" stroke="#222633" stroke-width="1.5"/>
-
   <circle cx="55" cy="55" r="32" fill="url(#avRing)"/>
-  <circle cx="55" cy="55" r="30" fill="#0d0f15"/>
+  <circle cx="55" cy="55" r="30" fill="${C.avInner}"/>
   ${logoUri ? `<image href="${logoUri}" x="31" y="31" width="48" height="48" clip-path="url(#avClip)"/>` : ''}
-  <circle cx="79" cy="79" r="6.5" fill="#fbbf24" stroke="#12141b" stroke-width="3"/>
+  <circle cx="79" cy="79" r="6.5" fill="#fbbf24" stroke="${C.avInner}" stroke-width="3"/>
 
-  <text x="102" y="65" fill="#e8ecf5" font-size="30" font-weight="700" letter-spacing="6">W ∆ G N E R .</text>
+  <text x="102" y="65" fill="${C.text}" font-size="30" font-weight="700" letter-spacing="6">W ∆ G N E R .</text>
 
-  <rect x="536" y="36" width="202" height="38" rx="12" fill="#0e1016" stroke="#222633"/>
-  <rect x="540" y="40" width="82" height="30" rx="9" fill="#171a23" stroke="#222633"/>
-  <text x="581" y="59" text-anchor="middle" fill="#e8ecf5" font-size="12.5" font-weight="600">uWaazy</text>
-  <text x="678" y="59" text-anchor="middle" fill="#8a91a6" font-size="12.5" font-weight="600">Kanye vs Taylor</text>
+  <rect x="536" y="36" width="202" height="38" rx="12" fill="${C.cardFill2}" stroke="${C.stroke}"/>
+  <rect x="540" y="40" width="82" height="30" rx="9" fill="${C.cardFill}" stroke="${C.stroke}"/>
+  <text x="581" y="59" text-anchor="middle" fill="${C.text}" font-size="12.5" font-weight="600">uWaazy</text>
+  <text x="678" y="59" text-anchor="middle" fill="${C.muted}" font-size="12.5" font-weight="600">Kanye vs Taylor</text>
 
-  <line x1="22" y1="96" x2="738" y2="96" stroke="#222633"/>
+  <line x1="22" y1="96" x2="738" y2="96" stroke="${C.line}"/>
 
-  <text x="24" y="118" fill="#8a91a6" font-size="12" font-weight="500">${pt ? 'Ouvindo' : 'Listening'}</text>
+  <text x="24" y="118" fill="${C.muted}" font-size="12" font-weight="500">${pt ? 'Ouvindo' : 'Listening'}</text>
 
-  <rect x="38" y="132" width="112" height="112" rx="20" fill="#171a23"/>
-  ${trackUri ? `<image href="${trackUri}" x="38" y="132" width="112" height="112" preserveAspectRatio="xMidYMid slice" clip-path="url(#trackClip)"/>` : `<text x="94" y="198" text-anchor="middle" fill="#4a5170" font-size="32">♪</text>`}
+  <rect x="38" y="132" width="112" height="112" rx="20" fill="${C.slotFill}"/>
+  ${trackUri ? `<image href="${trackUri}" x="38" y="132" width="112" height="112" preserveAspectRatio="xMidYMid slice" clip-path="url(#trackClip)"/>` : `<text x="94" y="198" text-anchor="middle" fill="${C.muted}" font-size="32">♪</text>`}
 
   <g>
     ${isMusicLive ? `
-      <rect class="eq-b1" x="168" y="149" width="3" height="11" rx="1.5" fill="#34d399"/>
-      <rect class="eq-b2" x="173" y="149" width="3" height="11" rx="1.5" fill="#34d399"/>
-      <rect class="eq-b3" x="178" y="149" width="3" height="11" rx="1.5" fill="#34d399"/>
-      <rect class="eq-b4" x="183" y="149" width="3" height="11" rx="1.5" fill="#34d399"/>
+      <rect class="eq-b1" x="168" y="149" width="3" height="11" rx="1.5" fill="${C.liveText}"/>
+      <rect class="eq-b2" x="173" y="149" width="3" height="11" rx="1.5" fill="${C.liveText}"/>
+      <rect class="eq-b3" x="178" y="149" width="3" height="11" rx="1.5" fill="${C.liveText}"/>
+      <rect class="eq-b4" x="183" y="149" width="3" height="11" rx="1.5" fill="${C.liveText}"/>
     ` : ''}
-    <text x="${isMusicLive ? 193 : 168}" y="159" fill="${isMusicLive ? '#34d399' : '#8a91a6'}" font-size="10.5" font-weight="700" letter-spacing="1.3">${isMusicLive ? (pt ? 'OUVINDO AGORA' : 'LISTENING NOW') : (pt ? 'ÚLTIMA MÚSICA' : 'LAST TRACK')}</text>
-    <text x="168" y="193" fill="#ffffff" font-size="26" font-weight="700">${esc(trunc(track.title, 21))}</text>
-    <text x="168" y="220" fill="#f5c518" font-size="17" font-weight="600">${esc(trunc(track.artist, 28))}</text>
+    <text x="${isMusicLive ? 193 : 168}" y="159" fill="${isMusicLive ? C.liveText : C.muted}" font-size="10.5" font-weight="700" letter-spacing="1.3">${isMusicLive ? (pt ? 'OUVINDO AGORA' : 'LISTENING NOW') : (pt ? 'ÚLTIMA MÚSICA' : 'LAST TRACK')}</text>
+    <text x="168" y="193" fill="${C.textStrong}" font-size="26" font-weight="700">${esc(trunc(track.title, 21))}</text>
+    <text x="168" y="220" fill="${C.artist}" font-size="17" font-weight="600">${esc(trunc(track.artist, 28))}</text>
   </g>
 
   ${pillsSvg}
@@ -662,54 +718,54 @@ async function renderSvg(lang, { fresh = false } = {}) {
   ${renderChipSlidesSvg(lfSlidesRaw, true, 500, 122)}
   ${renderChipSlidesSvg(sfSlidesRaw, false, 500, 210)}
 
-  <text x="24" y="308" fill="#8a91a6" font-size="12" font-weight="500">${pt ? 'Assistindo' : 'Watching'}</text>
-  <text x="736" y="308" text-anchor="end" fill="#8a91a6" font-size="12" class="mono">simkl ↗</text>
+  <text x="24" y="308" fill="${C.muted}" font-size="12" font-weight="500">${pt ? 'Assistindo' : 'Watching'}</text>
+  <text x="736" y="308" text-anchor="end" fill="${C.muted}" font-size="12" class="mono">simkl ↗</text>
 
-  <rect x="22" y="316" width="716" height="114" rx="16" fill="#171a23" stroke="#222633"/>
-  <rect x="36" y="330" width="60" height="86" rx="9" fill="#232839"/>
-  ${simklUri ? `<image href="${simklUri}" x="36" y="330" width="60" height="86" preserveAspectRatio="xMidYMid slice" clip-path="url(#watchClip)"/>` : `<text x="66" y="380" text-anchor="middle" fill="#4a5170" font-size="20">▶</text>`}
-  <rect x="112" y="340" width="${simkl?.live ? 118 : 104}" height="21" rx="10.5" fill="${simkl?.live ? 'rgba(52,211,153,0.14)' : '#1d2130'}"/>
-  ${simkl?.live ? `<circle cx="123" cy="350.5" r="3.5" fill="#34d399" class="live-dot"/>` : ''}
-  <text x="${simkl?.live ? 133 : 122}" y="354.5" fill="${simkl?.live ? '#34d399' : '#8a91a6'}" font-size="11" font-weight="600">${esc(wPill)}</text>
-  <text x="112" y="381" fill="#e8ecf5" font-size="16" font-weight="700">${esc(trunc(wTitle, 52))}</text>
-  <text x="112" y="401" fill="#8a91a6" font-size="12.5">${esc(trunc(wMeta, 64))}</text>
+  <rect x="22" y="316" width="716" height="114" rx="16" fill="${C.cardFill}" stroke="${C.stroke}"/>
+  <rect x="36" y="330" width="60" height="86" rx="9" fill="${C.slotFill}"/>
+  ${simklUri ? `<image href="${simklUri}" x="36" y="330" width="60" height="86" preserveAspectRatio="xMidYMid slice" clip-path="url(#watchClip)"/>` : `<text x="66" y="380" text-anchor="middle" fill="${C.muted}" font-size="20">▶</text>`}
+  <rect x="112" y="340" width="${simkl?.live ? 118 : 104}" height="21" rx="10.5" fill="${simkl?.live ? C.liveBg : C.pillBg}"/>
+  ${simkl?.live ? `<circle cx="123" cy="350.5" r="3.5" fill="${C.liveText}" class="live-dot"/>` : ''}
+  <text x="${simkl?.live ? 133 : 122}" y="354.5" fill="${simkl?.live ? C.liveText : C.muted}" font-size="11" font-weight="600">${esc(wPill)}</text>
+  <text x="112" y="381" fill="${C.text}" font-size="16" font-weight="700">${esc(trunc(wTitle, 52))}</text>
+  <text x="112" y="401" fill="${C.muted}" font-size="12.5">${esc(trunc(wMeta, 64))}</text>
   ${simkl?.live && simkl?.progress != null ? `
-    <rect x="112" y="411" width="600" height="4" rx="2" fill="#232839"/>
+    <rect x="112" y="411" width="600" height="4" rx="2" fill="${C.slotFill}"/>
     <rect x="112" y="411" width="${Math.max(12, Math.min(600, Math.round(Number(simkl.progress) * 6)))}" height="4" rx="2" fill="url(#progGrad)"/>
   ` : ''}
 
-  <text x="24" y="450" fill="#8a91a6" font-size="12" font-weight="500">${pt ? 'Jogando' : 'Playing'}</text>
-  <text x="736" y="450" text-anchor="end" fill="#8a91a6" font-size="12" class="mono">yourgamerprofile ↗</text>
+  <text x="24" y="450" fill="${C.muted}" font-size="12" font-weight="500">${pt ? 'Jogando' : 'Playing'}</text>
+  <text x="736" y="450" text-anchor="end" fill="${C.muted}" font-size="12" class="mono">yourgamerprofile ↗</text>
 
-  <rect x="22" y="458" width="716" height="106" rx="16" fill="#171a23" stroke="#222633"/>
-  <rect x="36" y="472" width="78" height="78" rx="11" fill="#232839"/>
-  ${gameUri ? `<image href="${gameUri}" x="36" y="472" width="78" height="78" preserveAspectRatio="xMidYMid slice" clip-path="url(#gameClip)"/>` : `<text x="75" y="518" text-anchor="middle" fill="#4a5170" font-size="22">🎮</text>`}
-  <rect x="128" y="482" width="${gIsLive ? 108 : 96}" height="21" rx="10.5" fill="${gIsLive ? 'rgba(52,211,153,0.14)' : '#1d2130'}"/>
-  ${gIsLive ? `<circle cx="139" cy="492.5" r="3.5" fill="#34d399" class="live-dot"/>` : ''}
-  <text x="${gIsLive ? 149 : 138}" y="496.5" fill="${gIsLive ? '#34d399' : '#8a91a6'}" font-size="11" font-weight="600">${esc(gPill)}</text>
-  <text x="128" y="523" fill="#e8ecf5" font-size="16" font-weight="700">${esc(trunc(mainGame?.name || '—', 50))}</text>
-  <text x="128" y="543" fill="#8a91a6" font-size="12.5">${esc(trunc(gMeta, 64))}</text>
+  <rect x="22" y="458" width="716" height="106" rx="16" fill="${C.cardFill}" stroke="${C.stroke}"/>
+  <rect x="36" y="472" width="78" height="78" rx="11" fill="${C.slotFill}"/>
+  ${gameUri ? `<image href="${gameUri}" x="36" y="472" width="78" height="78" preserveAspectRatio="xMidYMid slice" clip-path="url(#gameClip)"/>` : `<text x="75" y="518" text-anchor="middle" fill="${C.muted}" font-size="22">🎮</text>`}
+  <rect x="128" y="482" width="${gIsLive ? 108 : 96}" height="21" rx="10.5" fill="${gIsLive ? C.liveBg : C.pillBg}"/>
+  ${gIsLive ? `<circle cx="139" cy="492.5" r="3.5" fill="${C.liveText}" class="live-dot"/>` : ''}
+  <text x="${gIsLive ? 149 : 138}" y="496.5" fill="${gIsLive ? C.liveText : C.muted}" font-size="11" font-weight="600">${esc(gPill)}</text>
+  <text x="128" y="523" fill="${C.text}" font-size="16" font-weight="700">${esc(trunc(mainGame?.name || '—', 50))}</text>
+  <text x="128" y="543" fill="${C.muted}" font-size="12.5">${esc(trunc(gMeta, 64))}</text>
 
-  <rect x="22" y="570" width="716" height="48" rx="12" fill="#0f1117" stroke="#222633"/>
-  <rect x="32" y="576" width="28" height="36" rx="5" fill="#232839"/>
+  <rect x="22" y="570" width="716" height="48" rx="12" fill="${C.cardFill2}" stroke="${C.stroke}"/>
+  <rect x="32" y="576" width="28" height="36" rx="5" fill="${C.slotFill}"/>
   ${game2Uri ? `<image href="${game2Uri}" x="32" y="576" width="28" height="36" preserveAspectRatio="xMidYMid slice" clip-path="url(#game2Clip)"/>` : ''}
-  <text x="70" y="599" fill="#e8ecf5" font-size="13" font-weight="600">${esc(trunc(secondGame?.name || 'Assetto Corsa Competizione', 50))}</text>
-  <text x="724" y="599" text-anchor="end" fill="#8a91a6" font-size="12">${esc(secondGame?.endedAt ? agoText(secondGame.endedAt, lang) : '')}</text>
+  <text x="70" y="599" fill="${C.text}" font-size="13" font-weight="600">${esc(trunc(secondGame?.name || 'Assetto Corsa Competizione', 50))}</text>
+  <text x="724" y="599" text-anchor="end" fill="${C.muted}" font-size="12">${esc(secondGame?.endedAt ? agoText(secondGame.endedAt, lang) : '')}</text>
 
-  <rect x="22" y="628" width="716" height="72" rx="14" fill="#171a23" stroke="#222633"/>
-  <circle cx="56" cy="664" r="20" fill="#0d0f15"/>
+  <rect x="22" y="628" width="716" height="72" rx="14" fill="${C.cardFill}" stroke="${C.stroke}"/>
+  <circle cx="56" cy="664" r="20" fill="${C.avInner}"/>
   ${ghUri ? `<image href="${ghUri}" x="36" y="644" width="40" height="40" clip-path="url(#ghClip)"/>` : ''}
-  <text x="88" y="653" fill="#e8ecf5" font-size="13.5" font-weight="700">uWaazy <tspan fill="#8a91a6" font-weight="400" font-size="12">${pt ? 'no GitHub' : 'on GitHub'}</tspan></text>
-  <text x="88" y="671" fill="#e8ecf5" font-size="12.5">${esc(trunc(gh.msg, 65))}</text>
-  <text x="88" y="687" fill="#8a91a6" font-size="11.5">${esc([gh.repo, gh.at ? agoText(gh.at, lang) : ''].filter(Boolean).join(' · '))}</text>
-  <text x="722" y="668" text-anchor="end" fill="#22d3ee" font-size="13">${pt ? 'abrir ↗' : 'open ↗'}</text>
+  <text x="88" y="653" fill="${C.text}" font-size="13.5" font-weight="700">uWaazy <tspan fill="${C.muted}" font-weight="400" font-size="12">${pt ? 'no GitHub' : 'on GitHub'}</tspan></text>
+  <text x="88" y="671" fill="${C.text}" font-size="12.5">${esc(trunc(gh.msg, 65))}</text>
+  <text x="88" y="687" fill="${C.muted}" font-size="11.5">${esc([gh.repo, gh.at ? agoText(gh.at, lang) : ''].filter(Boolean).join(' · '))}</text>
+  <text x="722" y="668" text-anchor="end" fill="${C.link}" font-size="13">${pt ? 'abrir ↗' : 'open ↗'}</text>
 
   <a href="${PROD_ORIGIN}" target="_blank">
-    <rect x="22" y="710" width="716" height="90" rx="14" fill="#0e1016" stroke="#222633"/>
+    <rect x="22" y="710" width="716" height="90" rx="14" fill="${C.cardFill2}" stroke="${C.stroke}"/>
     <rect x="36" y="723" width="3.5" height="30" rx="1.75" fill="#8b5cf6"/>
-    <text x="48" y="734" fill="#8a91a6" font-size="9.5" font-weight="600" letter-spacing="2" class="mono">DEVELOPER STACK</text>
-    <text x="48" y="751" fill="#ffffff" font-size="15" font-weight="700" letter-spacing="0.8">STACKS &amp; LANGUAGES</text>
-    <text x="722" y="751" text-anchor="end" fill="#8a91a6" font-size="11.5" class="mono">${pt ? 'abrir ↗' : 'open ↗'}</text>
+    <text x="48" y="734" fill="${C.muted}" font-size="9.5" font-weight="600" letter-spacing="2" class="mono">DEVELOPER STACK</text>
+    <text x="48" y="751" fill="${C.textStrong}" font-size="15" font-weight="700" letter-spacing="0.8">STACKS &amp; LANGUAGES</text>
+    <text x="722" y="751" text-anchor="end" fill="${C.muted}" font-size="11.5" class="mono">${pt ? 'abrir ↗' : 'open ↗'}</text>
     ${stacksSvg}
   </a>
 </svg>`;
@@ -717,11 +773,13 @@ async function renderSvg(lang, { fresh = false } = {}) {
   return svg;
 }
 
-const PLACEHOLDER = lang => `<svg xmlns="http://www.w3.org/2000/svg" width="760" height="120" viewBox="0 0 760 120"><rect width="760" height="120" rx="20" fill="#0b0c10" stroke="#222633"/><text x="380" y="66" text-anchor="middle" fill="#8a91a6" font-family="Segoe UI,Helvetica,Arial,sans-serif" font-size="16">${lang === 'pt' ? 'Atualizando…' : 'Updating…'}</text></svg>`;
+const PLACEHOLDER = (lang, theme = 'dark') => `<svg xmlns="http://www.w3.org/2000/svg" width="760" height="120" viewBox="0 0 760 120"><rect width="760" height="120" rx="20" fill="${theme === 'light' ? 'rgba(0,0,0,0.03)' : 'rgba(255,255,255,0.035)'}" stroke="${theme === 'light' ? 'rgba(0,0,0,0.11)' : 'rgba(255,255,255,0.10)'}"/><text x="380" y="66" text-anchor="middle" fill="${theme === 'light' ? '#59636e' : '#8a91a6'}" font-family="Segoe UI,Helvetica,Arial,sans-serif" font-size="16">${lang === 'pt' ? 'Atualizando…' : 'Updating…'}</text></svg>`;
 
 export default async function handler(req, res) {
   if (req.method !== 'GET') return res.status(405).end();
   const lang = (req.query?.lang || 'pt').toLowerCase().startsWith('en') ? 'en' : 'pt';
+  const theme = String(req.query?.theme || 'dark').toLowerCase() === 'light' ? 'light' : 'dark';
+  const cacheKey = theme === 'light' ? `${lang}:light` : `${lang}:dark`;
   const isFresh = req.query?.fresh === '1';
   const send = (svg, policy) => {
     res.setHeader('Content-Type', 'image/svg+xml; charset=utf-8');
@@ -732,16 +790,16 @@ export default async function handler(req, res) {
   const NO_STORE = 'no-store, max-age=0';
 
   const triggerBackgroundRender = (fresh = false) => {
-    let job = inflight.get(lang);
+    let job = inflight.get(cacheKey);
     if (!job) {
-      job = renderSvg(lang, { fresh })
+      job = renderSvg(lang, { fresh, theme })
         .then(async svg => {
-          svgMem.set(lang, { at: Date.now(), svg });
-          await saveLastGood(lang, svg);
+          svgMem.set(cacheKey, { at: Date.now(), svg });
+          await saveLastGood(cacheKey, svg);
           return svg;
         })
-        .finally(() => inflight.delete(lang));
-      inflight.set(lang, job);
+        .finally(() => inflight.delete(cacheKey));
+      inflight.set(cacheKey, job);
       keepAlive(job);
     }
     return job;
@@ -751,22 +809,22 @@ export default async function handler(req, res) {
   if (isFresh) {
     const svg = await Promise.race([triggerBackgroundRender(true).catch(() => null), sleep(8500).then(() => null)]);
     if (svg) return send(svg, NO_STORE);
-    const memHit = svgMem.get(lang);
+    const memHit = svgMem.get(cacheKey);
     if (memHit?.svg) return send(memHit.svg, NO_STORE);
-    const redisHit = await Promise.race([loadLastGood(lang), sleep(900).then(() => null)]);
+    const redisHit = await Promise.race([loadLastGood(cacheKey), sleep(900).then(() => null)]);
     if (redisHit?.svg) return send(redisHit.svg, NO_STORE);
-    return send(PLACEHOLDER(lang), NO_STORE);
+    return send(PLACEHOLDER(lang, theme), NO_STORE);
   }
 
-  const memHit = svgMem.get(lang);
+  const memHit = svgMem.get(cacheKey);
   if (memHit?.svg) {
     if (Date.now() - memHit.at >= FRESH_THRESHOLD_MS) triggerBackgroundRender(false);
     return send(memHit.svg, CACHE_POLICY);
   }
 
-  const redisHit = await Promise.race([loadLastGood(lang), sleep(900).then(() => null)]);
+  const redisHit = await Promise.race([loadLastGood(cacheKey), sleep(900).then(() => null)]);
   if (redisHit?.svg) {
-    svgMem.set(lang, redisHit);
+    svgMem.set(cacheKey, redisHit);
     if (Date.now() - (redisHit.at || 0) >= FRESH_THRESHOLD_MS) triggerBackgroundRender(false);
     return send(redisHit.svg, CACHE_POLICY);
   }
@@ -775,5 +833,5 @@ export default async function handler(req, res) {
   const svg = await Promise.race([job.catch(() => null), sleep(2500).then(() => null)]);
   if (svg) return send(svg, CACHE_POLICY);
 
-  return send(PLACEHOLDER(lang), NO_STORE);
+  return send(PLACEHOLDER(lang, theme), NO_STORE);
 }
