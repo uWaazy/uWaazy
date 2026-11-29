@@ -860,13 +860,13 @@ export default async function handler(req, res) {
   const theme = String(req.query?.theme || 'dark').toLowerCase() === 'light' ? 'light' : 'dark';
   const cacheKey = theme === 'light' ? `${lang}:light` : `${lang}:dark`;
   const isFresh = req.query?.fresh === '1';
-  const send = (svg, policy) => {
+  const send = svg => {
     res.setHeader('Content-Type', 'image/svg+xml; charset=utf-8');
-    res.setHeader('Cache-Control', policy);
+    res.setHeader('Cache-Control', 'no-cache, no-store, max-age=0, must-revalidate');
+    res.setHeader('Pragma', 'no-cache');
+    res.setHeader('Expires', '0');
     return res.status(200).send(svg);
   };
-  const CACHE_POLICY = 'public, max-age=0, s-maxage=15, stale-while-revalidate=600';
-  const NO_STORE = 'no-store, max-age=0';
 
   const triggerBackgroundRender = (fresh = false) => {
     let job = inflight.get(cacheKey);
@@ -884,33 +884,32 @@ export default async function handler(req, res) {
     return job;
   };
 
-  const FRESH_THRESHOLD_MS = 15000;
+  const FRESH_THRESHOLD_MS = 12000;
   if (isFresh) {
     const svg = await Promise.race([triggerBackgroundRender(true).catch(() => null), sleep(8500).then(() => null)]);
-    if (svg) return send(svg, NO_STORE);
+    if (svg) return send(svg);
     const memHit = svgMem.get(cacheKey);
-    if (memHit?.svg) return send(memHit.svg, NO_STORE);
+    if (memHit?.svg) return send(memHit.svg);
     const redisHit = await Promise.race([loadLastGood(cacheKey), sleep(900).then(() => null)]);
-    if (redisHit?.svg) return send(redisHit.svg, NO_STORE);
-    return send(PLACEHOLDER(lang, theme), NO_STORE);
+    if (redisHit?.svg) return send(redisHit.svg);
+    return send(PLACEHOLDER(lang, theme));
   }
 
   const memHit = svgMem.get(cacheKey);
-  if (memHit?.svg) {
-    if (Date.now() - memHit.at >= FRESH_THRESHOLD_MS) triggerBackgroundRender(false);
-    return send(memHit.svg, CACHE_POLICY);
-  }
-
-  const redisHit = await Promise.race([loadLastGood(cacheKey), sleep(900).then(() => null)]);
-  if (redisHit?.svg) {
-    svgMem.set(cacheKey, redisHit);
-    if (Date.now() - (redisHit.at || 0) >= FRESH_THRESHOLD_MS) triggerBackgroundRender(false);
-    return send(redisHit.svg, CACHE_POLICY);
+  if (memHit?.svg && Date.now() - memHit.at < FRESH_THRESHOLD_MS) {
+    return send(memHit.svg);
   }
 
   const job = triggerBackgroundRender(false);
-  const svg = await Promise.race([job.catch(() => null), sleep(2500).then(() => null)]);
-  if (svg) return send(svg, CACHE_POLICY);
-
-  return send(PLACEHOLDER(lang, theme), NO_STORE);
+  const [freshSvg, redisHit] = await Promise.all([
+    Promise.race([job.catch(() => null), sleep(2900).then(() => null)]),
+    memHit?.svg ? Promise.resolve(null) : Promise.race([loadLastGood(cacheKey), sleep(700).then(() => null)])
+  ]);
+  if (freshSvg) return send(freshSvg);
+  if (memHit?.svg) return send(memHit.svg);
+  if (redisHit?.svg) {
+    svgMem.set(cacheKey, redisHit);
+    return send(redisHit.svg);
+  }
+  return send(PLACEHOLDER(lang, theme));
 }
