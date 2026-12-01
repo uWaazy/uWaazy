@@ -428,6 +428,32 @@ async function getListenBrainzAggregates() {
     return hit?.value || out;
 }
 
+async function getStatsfmRecent() {
+  if (!STAT_USER) return null;
+  const uEnc = encodeURIComponent(STAT_USER);
+  const [cur, rec] = await Promise.all([
+    safeJson(`${STATSFM_BASE}/users/${uEnc}/streams/current`, 4500),
+    safeJson(`${STATSFM_BASE}/users/${uEnc}/streams/recent?limit=1`, 4500)
+  ]);
+  const curTr = cur?.item?.track;
+  const recItem = rec?.items?.[0];
+  const recTr = recItem?.track || curTr;
+  const mapSf = (t, endIso) => t ? ({
+    title: t.name || '',
+    artist: t.artists?.[0]?.name || '',
+    album: t.albums?.[0]?.name || '',
+    image: t.albums?.[0]?.image || t.artists?.[0]?.image || null,
+    url: t.id ? `https://stats.fm/track/${t.id}` : null,
+    date: endIso ? Math.floor(new Date(endIso).getTime() / 1000) : null
+  }) : null;
+  const curTs = cur?.item?.date ? Date.parse(cur.item.date) : 0;
+  const live = Boolean(cur?.item?.isPlaying && curTr && (!curTs || Date.now() - curTs < 10 * 60e3));
+  const current = live ? mapSf(curTr, cur?.item?.date) : null;
+  const lastTrack = mapSf(live ? curTr : recTr, live ? cur?.item?.date : recItem?.endTime);
+  if (!current && !lastTrack) return null;
+  return { live, current, lastTrack, provider: 'statsfm' };
+}
+
 async function getLastfmRecent({ forceLb = false } = {}) {
   let recent = { live: false, current: null, lastTrack: null, provider: 'lastfm' };
   let failed = forceLb || MUSIC_PROVIDER === 'listenbrainz';
@@ -440,35 +466,18 @@ async function getLastfmRecent({ forceLb = false } = {}) {
     }
   }
   if (failed) {
-    const lbRecent = await getListenBrainzRecent().catch(() => null);
-    if (lbRecent) {
-      recent = lbRecent;
-    } else if (STAT_USER) {
-      const uEnc = encodeURIComponent(STAT_USER);
-      const [cur, rec] = await Promise.all([
-        safeJson(`${STATSFM_BASE}/users/${uEnc}/streams/current`, 4500),
-        safeJson(`${STATSFM_BASE}/users/${uEnc}/streams/recent?limit=1`, 4500)
-      ]);
-      const curTr = cur?.item?.track;
-      const recItem = rec?.items?.[0];
-      const recTr = recItem?.track || curTr;
-      const mapSf = (t, endIso) => t ? ({
-        title: t.name || '',
-        artist: t.artists?.[0]?.name || '',
-        album: t.albums?.[0]?.name || '',
-        image: t.albums?.[0]?.image || t.artists?.[0]?.image || null,
-        url: t.id ? `https://stats.fm/track/${t.id}` : null,
-        date: endIso ? Math.floor(new Date(endIso).getTime() / 1000) : null
-      }) : null;
-      const live = Boolean(cur?.item?.isPlaying && curTr);
-      recent = {
-        live,
-        current: live ? mapSf(curTr, cur?.item?.date) : null,
-        lastTrack: mapSf(live ? curTr : recTr, live ? cur?.item?.date : recItem?.endTime),
-        provider: 'statsfm'
-      };
+    const [sfRecent, lbRecent] = await Promise.all([
+      getStatsfmRecent().catch(() => null),
+      getListenBrainzRecent().catch(() => null)
+    ]);
+    if (sfRecent?.live) recent = sfRecent;
+    else if (lbRecent?.live) recent = lbRecent;
+    else if (sfRecent && lbRecent) {
+      recent = (sfRecent.lastTrack?.date || 0) >= (lbRecent.lastTrack?.date || 0) ? sfRecent : lbRecent;
+    } else if (sfRecent || lbRecent) {
+      recent = sfRecent || lbRecent;
     } else {
-      throw new Error('Last.fm and ListenBrainz unavailable');
+      throw new Error('Last.fm, stats.fm and ListenBrainz unavailable');
     }
   }
   const track = recent.lastTrack;
