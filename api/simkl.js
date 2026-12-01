@@ -834,15 +834,45 @@ export default async function handler(req, res) {
     if (S.addonLast) S.addonLast = { ...S.addonLast, watchedAt: new Date(Math.min(sess.at, Date.now())).toISOString() };
     return false;
   };
+  const MIN_WATCHED_SEC = 8 * 60;
+  const imdbOfItem = x => x?.imdbId || x?.media?.ids?.imdb || null;
+  const sameMediaItem = (a, b) => {
+    if (!a || !b) return false;
+    const ia = imdbOfItem(a), ib = imdbOfItem(b);
+    const sameTitle = (ia && ib && ia === ib) || (a.tmdbId && b.tmdbId && String(a.tmdbId) === String(b.tmdbId));
+    if (!sameTitle) return false;
+    return (a.type || 'movie') === 'movie' || (Number(a.season) === Number(b.season) && Number(a.number) === Number(b.number));
+  };
+  const pausedWatchedSec = p => {
+    if (!p || !Number.isFinite(Number(p.progress))) return null;
+    const rt = Number(p.media?.runtime) || Number(p.runtimeMin) || (p.type === 'movie' ? 110 : 25);
+    return (rt * 60) * (Number(p.progress) / 100);
+  };
+  const isShortWatch = (item, paused) => {
+    if (!item) return false;
+    if (paused && sameMediaItem(item, paused)) {
+      const ws = pausedWatchedSec(paused);
+      if (ws !== null && ws < MIN_WATCHED_SEC) return true;
+    }
+    if (item.source === 'nuvio-addon' && Number.isFinite(Number(item.elapsedSec)) && Number(item.elapsedSec) < MIN_WATCHED_SEC) {
+      return true;
+    }
+    return false;
+  };
   const nuvioLast = async (cur, hist) => {
     const now = Date.now();
-    const curUsable = cur?.imdbId && (cur.kind === 'subtitles' || cur.endedAt || now - cur.at >= NUVIO_WEAK_GRACE_MS);
-    const top = curUsable ? cur : (Array.isArray(hist) ? hist[0] : null);
-    if (!top?.imdbId) return null;
-    const base = await nuvioItem(top);
-    if (!base) return null;
-    const endMs = Math.min(top.endedAt || top.seen || top.at, now);
-    return { ...base, live: false, paused: false, watchedAt: new Date(endMs).toISOString() };
+    const cands = [cur, ...(Array.isArray(hist) ? hist : [])].filter(Boolean);
+    for (const cand of cands) {
+      if (!cand?.imdbId) continue;
+      if (cand === cur && !(cand.kind === 'subtitles' || cand.endedAt || now - cand.at >= NUVIO_WEAK_GRACE_MS)) continue;
+      if (cand.endedAt && cand.at && (cand.endedAt - cand.at) < MIN_WATCHED_SEC * 1000) continue;
+      if (isShortWatch(cand, S.paused)) continue;
+      const base = await nuvioItem(cand);
+      if (!base) continue;
+      const endMs = Math.min(cand.endedAt || cand.seen || cand.at, now);
+      return { ...base, live: false, paused: false, watchedAt: new Date(endMs).toISOString() };
+    }
+    return null;
   };
   const present = async () => {
     if (S.live) {
@@ -858,11 +888,14 @@ export default async function handler(req, res) {
     let validPaused = S.paused;
     if (validPaused) {
       const pausedAgeMs = Date.now() - ts(validPaused.watchedAt);
-      if (pausedAgeMs > 6 * 3600e3 || (pausedAgeMs > 2 * 3600e3 && (validPaused.progress || 0) < 5)) {
+      const ws = pausedWatchedSec(validPaused);
+      if ((ws !== null && ws < MIN_WATCHED_SEC) || pausedAgeMs > 6 * 3600e3 || (pausedAgeMs > 2 * 3600e3 && (validPaused.progress || 0) < 5)) {
         validPaused = null;
       }
     }
-    const pick = [S.lastDone, validPaused, S.out, S.addonLast].filter(Boolean).sort((a, b) => ts(b.watchedAt) - ts(a.watchedAt))[0];
+    const validOut = S.out && !isShortWatch(S.out, S.paused) ? S.out : null;
+    const validAddonLast = S.addonLast && !isShortWatch(S.addonLast, S.paused) ? S.addonLast : null;
+    const pick = [S.lastDone, validPaused, validOut, validAddonLast].filter(Boolean).sort((a, b) => ts(b.watchedAt) - ts(a.watchedAt))[0];
     diag.picked = pick ? pick.source : null;
     if (!pick) return { live: false, title: null, source: 'empty-history' };
     return { ...(await finalize(pick, {})), live: false, paused: pick.paused, watchedAt: pick.watchedAt,

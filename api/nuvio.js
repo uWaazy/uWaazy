@@ -11,7 +11,7 @@ const R_TOK = envClean(process.env.UPSTASH_REDIS_REST_TOKEN || process.env.KV_RE
 const CUR_KEY = 'hub:nuvio:cur';
 const HIST_KEY = 'hub:nuvio:hist';
 const SAME_ITEM_MS = 3 * 3600e3;
-const MIN_WATCH_MS = 15e3;
+const MIN_WATCH_MS = 8 * 60e3;
 const HIST_MAX = 10;
 
 let waitUntilFn = null;
