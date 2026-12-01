@@ -1,3 +1,5 @@
+import { rcmd } from '../lib/redis.js';
+
 const LASTFM_USER = (process.env.LASTFM_USER || process.env.LASTFM_USERNAME || 'WagnerSilva17').trim();
 const LASTFM_KEY = (process.env.LASTFM_API_KEY || '').trim();
 const LB_USER = (process.env.LISTENBRAINZ_USER || 'wagnersilva17').trim();
@@ -8,20 +10,8 @@ const LASTFM_URL = 'https://ws.audioscrobbler.com/2.0/';
 const LB_BASE = 'https://api.listenbrainz.org/1';
 const STATSFM_BASE = 'https://api.stats.fm/api/v1';
 const UA = 'uWaazy-hub/1.6';
-
-const envClean = v => String(v || '').trim().replace(/^["'`]+|["'`]+$/g, '').trim();
-let R_URL = envClean(process.env.UPSTASH_REDIS_REST_URL || process.env.KV_REST_API_URL);
-if (R_URL && !/^https?:\/\//i.test(R_URL)) R_URL = 'https://' + R_URL;
-R_URL = R_URL.replace(/\/+$/, '');
-const R_TOK = envClean(process.env.UPSTASH_REDIS_REST_TOKEN || process.env.KV_REST_API_TOKEN);
-
-async function rcmd(...cmds) {
-  if (!R_URL || !R_TOK) return null;
-  try {
-    const r = await fetch(R_URL + '/pipeline', { method: 'POST', headers: { Authorization: `Bearer ${R_TOK}` }, body: JSON.stringify(cmds), signal: AbortSignal.timeout(1500) });
-    return r.ok ? (await r.json()).map(x => x.result) : null;
-  } catch { return null; }
-}
+const LF_COOLDOWN_MS = 30 * 60e3;
+let lfDownUntil = 0;
 
 const memCache = new Map();
 async function withCache(key, ttlMs, fn) {
@@ -117,9 +107,9 @@ async function searchStatsfm(query) {
   });
 }
 
-async function resolveItunesCover(title, artist = '') {
+async function resolveItunesMeta(title, artist = '') {
   if (!title) return null;
-  return withCache(`itunes:${norm(artist)}|${norm(title)}`, 6 * 3600e3, async () => {
+  return withCache(`itunes-meta:${norm(artist)}|${norm(title)}`, 6 * 3600e3, async () => {
     const q = [artist, title].filter(Boolean).join(' ');
     const d = await safeJson(`https://itunes.apple.com/search?term=${encodeURIComponent(q)}&entity=song&limit=5`, 4000);
     const list = Array.isArray(d?.results) ? d.results : [];
@@ -128,8 +118,17 @@ async function resolveItunesCover(title, artist = '') {
     const hit = list.find(x => (!nArtist || norm(x.artistName).includes(nArtist) || nArtist.includes(norm(x.artistName))) && (norm(x.trackName).includes(nTitle) || nTitle.includes(norm(x.trackName))))
       || list.find(x => !nArtist || norm(x.artistName).includes(nArtist) || nArtist.includes(norm(x.artistName)))
       || list[0];
-    return hit?.artworkUrl100 ? hit.artworkUrl100.replace(/\/\d+x\d+bb\./i, '/300x300bb.') : null;
+    if (!hit) return null;
+    return {
+      cover: hit.artworkUrl100 ? hit.artworkUrl100.replace(/\/\d+x\d+bb\./i, '/300x300bb.') : null,
+      previewUrl: typeof hit.previewUrl === 'string' && hit.previewUrl.startsWith('https://') ? hit.previewUrl : null
+    };
   });
+}
+
+async function resolveItunesCover(title, artist = '') {
+  const m = await resolveItunesMeta(title, artist);
+  return m?.cover || null;
 }
 
 async function resolveMediaImage(kind, title, artist = '') {
@@ -234,13 +233,14 @@ async function getTrackContext(track, isLive = false) {
     const spTrackId = sfTrack?.externalIds?.spotify?.[0] || null;
     const uEnc = encodeURIComponent(STAT_USER);
 
-    const [tAsc, tStats, alStats, arAsc, lfAlbumRes, canvasUrl] = await Promise.all([
+    const [tAsc, tStats, alStats, arAsc, lfAlbumRes, canvasUrl, itunesMeta] = await Promise.all([
       sfTrackId && STAT_USER ? safeJson(`${STATSFM_BASE}/users/${uEnc}/streams/tracks/${sfTrackId}?order=asc&limit=1`, 5000) : null,
       sfTrackId && STAT_USER ? safeJson(`${STATSFM_BASE}/users/${uEnc}/streams/tracks/${sfTrackId}/stats`, 5000) : null,
       sfAlbumId && STAT_USER ? safeJson(`${STATSFM_BASE}/users/${uEnc}/streams/albums/${sfAlbumId}/stats`, 5000) : null,
       sfArtistId && STAT_USER ? safeJson(`${STATSFM_BASE}/users/${uEnc}/streams/artists/${sfArtistId}?order=asc&limit=1`, 5000) : null,
-      LASTFM_KEY && albumName && track.artist ? safeLastfm('album.getInfo', { artist: track.artist, album: albumName, username: LASTFM_USER, autocorrect: 1 }) : null,
-      resolveCanvasUrl(spTrackId, track.title, track.artist)
+      LASTFM_KEY && Date.now() >= lfDownUntil && albumName && track.artist ? safeLastfm('album.getInfo', { artist: track.artist, album: albumName, username: LASTFM_USER, autocorrect: 1 }) : null,
+      resolveCanvasUrl(spTrackId, track.title, track.artist),
+      (sfTrack?.spotifyPreview || sfTrack?.appleMusicPreview) ? null : resolveItunesMeta(track.title, track.artist)
     ]);
 
     const sfTrackPlays = Number(tStats?.items?.count ?? tStats?.item?.count ?? 0) || 0;
@@ -251,13 +251,15 @@ async function getTrackContext(track, isLive = false) {
     const firstArtistIso = arAsc?.items?.[0]?.endTime || null;
     const trackPlays = Math.max(lfTrackPlays, sfTrackPlays, isLive ? 1 : 0);
     const albumPlays = Math.max(lfAlbumPlays, sfAlbumPlays);
+    const previewUrl = sfTrack?.spotifyPreview || sfTrack?.appleMusicPreview || itunesMeta?.previewUrl || null;
 
     return {
       title: track.title,
       artist: track.artist,
       album: albumName || null,
-      image: coverImg,
+      image: coverImg || itunesMeta?.cover || null,
       canvasUrl: canvasUrl || null,
+      previewUrl,
       loved,
       firstListenAt: firstTrackIso,
       trackPlays,
@@ -438,30 +440,38 @@ async function getStatsfmRecent() {
   const curTr = cur?.item?.track;
   const recItem = rec?.items?.[0];
   const recTr = recItem?.track || curTr;
-  const mapSf = (t, endIso) => t ? ({
+  const joinArtists = t => (Array.isArray(t?.artists) && t.artists.length ? t.artists.slice(0, 3).map(a => a?.name).filter(Boolean).join(', ') : '');
+  const mapSf = (t, endIso, extra = {}) => t ? ({
     title: t.name || '',
-    artist: t.artists?.[0]?.name || '',
+    artist: joinArtists(t),
     album: t.albums?.[0]?.name || '',
     image: t.albums?.[0]?.image || t.artists?.[0]?.image || null,
     url: t.id ? `https://stats.fm/track/${t.id}` : null,
-    date: endIso ? Math.floor(new Date(endIso).getTime() / 1000) : null
+    date: endIso ? Math.floor(new Date(endIso).getTime() / 1000) : null,
+    ...extra
   }) : null;
   const curTs = cur?.item?.date ? Date.parse(cur.item.date) : 0;
   const live = Boolean(cur?.item?.isPlaying && curTr && (!curTs || Date.now() - curTs < 10 * 60e3));
-  const current = live ? mapSf(curTr, cur?.item?.date) : null;
-  const lastTrack = mapSf(live ? curTr : recTr, live ? cur?.item?.date : recItem?.endTime);
+  const progExtra = live ? {
+    progressMs: Math.max(0, Number(cur?.item?.progressMs) || 0),
+    durationMs: Math.max(0, Number(curTr?.durationMs) || 0),
+    sampledAt: Date.now()
+  } : {};
+  const current = live ? mapSf(curTr, cur?.item?.date, progExtra) : null;
+  const lastTrack = mapSf(live ? curTr : recTr, live ? cur?.item?.date : recItem?.endTime, progExtra);
   if (!current && !lastTrack) return null;
   return { live, current, lastTrack, provider: 'statsfm' };
 }
 
 async function getLastfmRecent({ forceLb = false } = {}) {
   let recent = { live: false, current: null, lastTrack: null, provider: 'lastfm' };
-  let failed = forceLb || MUSIC_PROVIDER === 'listenbrainz';
+  let failed = forceLb || MUSIC_PROVIDER === 'listenbrainz' || !LASTFM_KEY || Date.now() < lfDownUntil;
   if (!failed) {
     try {
       const recentData = await lastfm('user.getRecentTracks', { limit: 2 });
       recent = { ...normalizeRecent(recentData), provider: 'lastfm' };
     } catch {
+      lfDownUntil = Date.now() + LF_COOLDOWN_MS;
       failed = true;
     }
   }
@@ -491,6 +501,10 @@ async function getLastfmRecent({ forceLb = false } = {}) {
       track.canvasUrl = trackInfo.canvasUrl;
       if (recent.current) recent.current.canvasUrl = trackInfo.canvasUrl;
     }
+    if (trackInfo?.previewUrl) {
+      track.previewUrl = trackInfo.previewUrl;
+      if (recent.current) recent.current.previewUrl = trackInfo.previewUrl;
+    }
   }
   return { ...recent, trackInfo };
 }
@@ -498,7 +512,7 @@ async function getLastfmRecent({ forceLb = false } = {}) {
 const firstEntry = v => Array.isArray(v) ? v[0] : v || null;
 
 async function getLastfm({ forceLb = false } = {}) {
-  const useLb = forceLb || MUSIC_PROVIDER === 'listenbrainz' || !LASTFM_KEY;
+  const useLb = forceLb || MUSIC_PROVIDER === 'listenbrainz' || !LASTFM_KEY || Date.now() < lfDownUntil;
   const recentPromise = getLastfmRecent({ forceLb: useLb });
   const aggregatesPromise = useLb
     ? getListenBrainzAggregates()

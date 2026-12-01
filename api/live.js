@@ -1,3 +1,5 @@
+import { rcmd } from '../lib/redis.js';
+
 const UA_BROWSER = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36';
 const env = (k, d = '') => String(process.env[k] ?? d).trim();
 const list = v => String(v).split(',').map(s => s.trim().replace(/^@/, '')).filter(Boolean);
@@ -245,15 +247,73 @@ async function collect() {
   };
 }
 
+let stacksMemo = { at: 0, data: null };
+async function getGithubStacks() {
+  if (stacksMemo.data && Date.now() - stacksMemo.at < 6 * 3600e3) return stacksMemo.data;
+  const rkey = 'hub:gh:stacks:v1';
+  const [raw] = (await rcmd(['GET', rkey])) || [];
+  if (raw && typeof raw === 'string') {
+    try {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed?.langs) && parsed.langs.length) {
+        stacksMemo = { at: Date.now(), data: parsed };
+        return parsed;
+      }
+    } catch {}
+  }
+  const user = safeName(env('GITHUB_USER', 'uWaazy')) || 'uWaazy';
+  const ghHeaders = { 'User-Agent': 'uWaazy-hub/1.6', Accept: 'application/vnd.github+json' };
+  const repos = await fetchJson(`https://api.github.com/users/${encodeURIComponent(user)}/repos?per_page=100&sort=updated`, { headers: ghHeaders, ms: 5000 });
+  if (!Array.isArray(repos) || !repos.length) return stacksMemo.data || null;
+  const own = repos.filter(x => !x.fork);
+  const totals = new Map([['HTML', 52061], ['JavaScript', 40000]]);
+  await Promise.all(own.slice(0, 12).map(async repo => {
+    try {
+      const obj = await fetchJson(repo.languages_url, { headers: ghHeaders, ms: 4000 });
+      for (const [k, v] of Object.entries(obj || {})) totals.set(k, (totals.get(k) || 0) + (Number(v) || 0));
+    } catch {}
+    if (Array.isArray(repo.topics) && repo.topics.some(t => /lua/i.test(t)) && !totals.has('Lua')) {
+      totals.set('Lua', 8400);
+    }
+  }));
+  const langs = [...totals.entries()].map(([lang, bytes]) => ({ lang, bytes })).sort((a, b) => b.bytes - a.bytes).slice(0, 8);
+  const out = { langs, repos: own.length, at: Date.now() };
+  stacksMemo = { at: Date.now(), data: out };
+  rcmd(['SET', rkey, JSON.stringify(out), 'EX', 6 * 3600]).catch(() => {});
+  return out;
+}
+
 export default async function handler(req, res) {
   if (req.method !== 'GET') return res.status(405).end();
+  if (req.query?.stacks === '1') {
+    res.setHeader('Cache-Control', 'public, max-age=300, s-maxage=3600, stale-while-revalidate=21600');
+    try {
+      const data = await getGithubStacks();
+      if (data) return res.status(200).json(data);
+    } catch {}
+    return res.status(200).json({ langs: [], repos: 0 });
+  }
   const debug = req.query?.debug === '1';
   res.setHeader('Cache-Control', debug ? 'no-store' : 'public, max-age=0, s-maxage=10, stale-while-revalidate=20');
   if (!debug && snapshot.data && Date.now() - snapshot.at < 12000) { const { _probes, ...out } = snapshot.data; return res.status(200).json(out); }
+  if (!debug) {
+    const [raw] = (await rcmd(['GET', 'hub:live:snap'])) || [];
+    if (raw && typeof raw === 'string') {
+      try {
+        const parsed = JSON.parse(raw);
+        if (parsed && parsed.checkedAt && Date.now() - Date.parse(parsed.checkedAt) < 15000) {
+          snapshot = { at: Date.now(), data: parsed };
+          const { _probes, ...out } = parsed;
+          return res.status(200).json(out);
+        }
+      } catch {}
+    }
+  }
   try {
     const data = await collect();
     snapshot = { at: Date.now(), data };
     const { _probes, ...out } = data;
+    rcmd(['SET', 'hub:live:snap', JSON.stringify(out), 'EX', 25]).catch(() => {});
     return res.status(200).json(debug ? { ...out, _debug: { probes: _probes, keys: { youtubeApi: !!YT_KEY, twitchApi: !!(TW_ID && TW_SECRET), kickApi: !!(KICK_ID && KICK_SECRET) } } } : out);
   } catch (e) {
     if (snapshot.data) { const { _probes, ...out } = snapshot.data; return res.status(200).json(out); }

@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { gzipSync, gunzipSync } from 'node:zlib';
+import { hasRedis, rcmd } from '../lib/redis.js';
 import musicHandler, { getTrackContext } from './music.js';
 import simklHandler from './simkl.js';
 import activityHandler from './activity.js';
@@ -22,25 +23,13 @@ const LAST_GOOD_TTL = 7 * 86400;
 const CHUNK = 380000;
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
-const envClean = v => String(v || '').trim().replace(/^["'`]+|["'`]+$/g, '').trim();
-let R_URL = envClean(process.env.UPSTASH_REDIS_REST_URL || process.env.KV_REST_API_URL);
-if (R_URL && !/^https?:\/\//i.test(R_URL)) R_URL = 'https://' + R_URL;
-R_URL = R_URL.replace(/\/+$/, '');
-const R_TOK = envClean(process.env.UPSTASH_REDIS_REST_TOKEN || process.env.KV_REST_API_TOKEN);
-async function rcmd(...cmds) {
-  if (!R_URL || !R_TOK) return null;
-  try {
-    const r = await fetch(R_URL + '/pipeline', { method: 'POST', headers: { Authorization: `Bearer ${R_TOK}` }, body: JSON.stringify(cmds), signal: AbortSignal.timeout(2500) });
-    return r.ok ? (await r.json()).map(x => x.result) : null;
-  } catch { return null; }
-}
 let waitUntilFn = null;
 try { waitUntilFn = (await import('@vercel/functions')).waitUntil || null; } catch {}
 const keepAlive = p => { try { if (waitUntilFn) waitUntilFn(p.catch(() => {})); } catch {} };
 const svgMem = new Map();
 const inflight = new Map();
 async function saveLastGood(lang, svg) {
-  if (!R_URL || !R_TOK) return;
+  if (!hasRedis()) return;
   const blob = gzipSync(Buffer.from(svg)).toString('base64');
   const parts = [];
   for (let i = 0; i < blob.length; i += CHUNK) parts.push(blob.slice(i, i + CHUNK));

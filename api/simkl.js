@@ -1,4 +1,5 @@
 import { timingSafeEqual } from 'node:crypto';
+import { envClean, rcmd } from '../lib/redis.js';
 
 const UA = 'uWaazy-hub/1.6 (https://github.com/uWaazy/uWaazy)';
 const BROWSER_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36';
@@ -7,21 +8,9 @@ const APP_VERSION = '1.6';
 const LIVE_CACHE_MS = 10e3;
 const META_CACHE_MS = 6 * 36e5;
 
-const envClean = v => String(v || '').trim().replace(/^["'`]+|["'`]+$/g, '').trim();
 const TMDB_KEY = envClean(process.env.TMDB_API_KEY || '');
 const TOP_POSTERS_KEY = envClean(process.env.TOP_POSTERS_KEY || process.env.RPDB_API_KEY || '');
 
-let R_URL = envClean(process.env.UPSTASH_REDIS_REST_URL || process.env.KV_REST_API_URL);
-if (R_URL && !/^https?:\/\//i.test(R_URL)) R_URL = 'https://' + R_URL;
-R_URL = R_URL.replace(/\/+$/, '');
-const R_TOK = envClean(process.env.UPSTASH_REDIS_REST_TOKEN || process.env.KV_REST_API_TOKEN);
-const rcmd = async (...cmds) => {
-  if (!R_URL || !R_TOK) return null;
-  try {
-    const r = await fetch(R_URL + '/pipeline', { method: 'POST', headers: { Authorization: `Bearer ${R_TOK}` }, body: JSON.stringify(cmds), signal: AbortSignal.timeout(4500) });
-    return r.ok ? (await r.json()).map(x => x.result) : null;
-  } catch { return null; }
-};
 const jparse = v => { try { return v ? JSON.parse(v) : null; } catch { return null; } };
 const okSecret = (a, b) => {
   if (!a || !b) return false;

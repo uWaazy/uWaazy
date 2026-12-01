@@ -11,3 +11,4 @@ __pycache__/
 *.pyc
 *.zip
 tools/.lb-import-checkpoint.json
+comandos.txt
