@@ -398,19 +398,23 @@ function mapTraktWatching(d, uid) {
 async function traktLive(uid) {
   const clientId = envClean(process.env.TRAKT_CLIENT_ID || '');
   const user = envClean(process.env.TRAKT_USER || '');
-  if (!clientId || !user) return null;
-  if (Date.now() - traktMemo.at < TRAKT_TTL_MS) return traktMemo.val ? mapTraktWatching(traktMemo.raw, uid) : null;
+  if (!clientId || !user) return { live: null, idleConfirmed: false };
+  if (Date.now() - traktMemo.at < TRAKT_TTL_MS) {
+    return { live: traktMemo.val ? mapTraktWatching(traktMemo.raw, uid) : null, idleConfirmed: !!traktMemo.idleConfirmed };
+  }
   let raw = null;
+  let idleConfirmed = false;
   try {
     const r = await fetch(`https://api.trakt.tv/users/${encodeURIComponent(user)}/watching`, {
       headers: { 'trakt-api-key': clientId, 'trakt-api-version': '2', 'Content-Type': 'application/json', 'User-Agent': UA },
       signal: AbortSignal.timeout(3500)
     });
     if (r.status === 200) raw = await r.json();
+    else if (r.status === 204) idleConfirmed = true;
   } catch {}
   const val = raw ? mapTraktWatching(raw, uid) : null;
-  traktMemo = { at: Date.now(), val, raw };
-  return val;
+  traktMemo = { at: Date.now(), val, raw, idleConfirmed };
+  return { live: val, idleConfirmed };
 }
 
 export default async function handler(req, res) {
@@ -636,15 +640,18 @@ export default async function handler(req, res) {
     const playback = await simklGet('/sync/playback');
     const list = Array.isArray(playback) ? playback : (playback?.data || []);
     diag.playbackCount = list.length;
-    return list.map(entry => {
+    const mapped = list.map(entry => {
       const media = entry.movie || entry.show || entry.anime;
       if (!media?.title) return null;
       const type = entry.movie ? 'movie' : entry.anime ? 'anime' : 'show';
       const season = entry.episode?.season ?? null, number = entry.episode?.number ?? entry.episode?.episode ?? null;
+      const runtimeMin = Number(media.runtime) || (type === 'movie' ? 110 : 25);
       return { title: media.title, type, season, number, episode: sxe(season, number), episodeTitle: entry.episode?.title || null,
-        sid: media?.ids?.simkl, imdbId: media?.ids?.imdb || null, tmdbId: media?.ids?.tmdb || null, media,
+        sid: media?.ids?.simkl, imdbId: media?.ids?.imdb || null, tmdbId: media?.ids?.tmdb || null, runtimeMin, media,
         watchedAt: toIso(entry.paused_at || entry.watched_at), progress: Number(entry.progress), paused: true, source: 'sync-playback' };
-    }).filter(Boolean).sort((a, b) => ts(b.watchedAt) - ts(a.watchedAt))[0] || null;
+    }).filter(Boolean).sort((a, b) => ts(b.watchedAt) - ts(a.watchedAt));
+    const compactList = mapped.slice(0, 20).map(({ media: _m, ...rest }) => rest);
+    return { top: mapped[0] || null, list: compactList };
   };
   const rowsFromItems = (data, needDate) => {
     const rows = [];
@@ -762,7 +769,7 @@ export default async function handler(req, res) {
     const base = await nuvioItem(cur);
     if (!base) return null;
     const elapsed = (now - cur.at) / 1000;
-    if (elapsed > base.durationSec + 120) return null;
+    if (elapsed > base.durationSec) return null;
     return { ...base, live: true, paused: false, watchedAt: new Date(cur.at).toISOString(), startedAt: cur.at,
       seenAt: cur.seen || cur.at, elapsedSec: Math.round(elapsed), progress: Math.min(99, Math.round(elapsed / base.durationSec * 100)), estimated: true };
   };
@@ -776,8 +783,11 @@ export default async function handler(req, res) {
     };
     const since = live.startedAt - 60e3;
     if (same(S.lastDone) && ts(S.lastDone.watchedAt) >= since) return { state: 'ended', at: ts(S.lastDone.watchedAt) };
-    const p = S.paused;
-    if (same(p)) {
+    const pausedCands = [S.paused, ...(Array.isArray(S.pausedList) ? S.pausedList : []), S.prevPaused]
+      .filter(same)
+      .sort((a, b) => ts(b.watchedAt) - ts(a.watchedAt));
+    const p = pausedCands[0] || null;
+    if (p) {
       const pAt = ts(p.watchedAt);
       if (pAt >= since) {
         if ((live.seenAt || live.startedAt) > pAt + 15e3) {
@@ -786,17 +796,26 @@ export default async function handler(req, res) {
         if (Date.now() - pAt < NUVIO_PAUSE_HOLD_MS) return { state: 'paused', at: pAt, progress: Number(p.progress) };
         return { state: 'ended', at: pAt };
       }
-      if (Date.now() - pAt < 12 * 3600e3) {
+      if (Date.now() - pAt < 30 * 86400e3 && Number.isFinite(Number(p.progress)) && Number(p.progress) > 0) {
         return { state: 'resumed', at: live.startedAt, progress: Number(p.progress) };
       }
     }
-    if (same(S.prevPaused) && Date.now() - ts(S.prevPaused.watchedAt) < 12 * 3600e3) {
-      return { state: 'resumed', at: Math.max(live.startedAt, ts(S.prevPaused.watchedAt)), progress: Number(S.prevPaused.progress) };
-    }
     return null;
+  };
+  let traktIdleConfirmed = false;
+  let currentNuvioCur = null;
+  const markNuvioEnded = async endMs => {
+    if (!currentNuvioCur || currentNuvioCur.endedAt) return;
+    currentNuvioCur = { ...currentNuvioCur, endedAt: Math.min(endMs || Date.now(), Date.now()) };
+    await rcmd(['SET', 'hub:nuvio:cur', JSON.stringify(currentNuvioCur), 'EX', 86400]).catch(() => {});
   };
   const resolveAddonLive = async () => {
     if (!addonLive) return false;
+    if (traktIdleConfirmed && Date.now() - addonLive.startedAt > 90e3) {
+      diag.addonEndedByTrakt = new Date().toISOString();
+      await markNuvioEnded(Date.now());
+      return false;
+    }
     const sess = addonSession(addonLive);
     if (!sess) {
       diag.picked = 'nuvio-addon-live';
@@ -806,7 +825,13 @@ export default async function handler(req, res) {
     if (sess.state === 'resumed') {
       const baseSec = Number.isFinite(sess.progress) ? Math.round(addonLive.durationSec * sess.progress / 100) : 0;
       const extraSec = Math.max(0, Math.round((Date.now() - sess.at) / 1000));
-      const elapsedSec = Math.min(addonLive.durationSec, baseSec + extraSec);
+      const rawElapsed = baseSec + extraSec;
+      if (rawElapsed >= addonLive.durationSec + 60) {
+        diag.addonEndedByDuration = new Date().toISOString();
+        await markNuvioEnded(Date.now());
+        return false;
+      }
+      const elapsedSec = Math.min(addonLive.durationSec, rawElapsed);
       const progress = Math.min(99, Math.round(elapsedSec / addonLive.durationSec * 100));
       diag.picked = 'nuvio-addon-resumed';
       await reply({ ...addonLive, elapsedSec, progress, watchedAt: new Date(Date.now() - elapsedSec * 1000).toISOString(), estimated: true }, false);
@@ -820,6 +845,7 @@ export default async function handler(req, res) {
       return true;
     }
     diag.addonEndedBySimkl = new Date(sess.at).toISOString();
+    await markNuvioEnded(sess.at);
     if (S.addonLast) S.addonLast = { ...S.addonLast, watchedAt: new Date(Math.min(sess.at, Date.now())).toISOString() };
     return false;
   };
@@ -892,7 +918,9 @@ export default async function handler(req, res) {
   };
   const rebuild = async (P, W) => {
     const oldPaused = S.paused;
-    const paused = await getPaused();
+    const pausedRes = await getPaused();
+    const paused = pausedRes?.top || null;
+    S.pausedList = pausedRes?.list || [];
     const doneRes = await getLastDone();
     let lastDone = doneRes?.last || null;
     S.recentDone = (doneRes?.recent || []).map(x => ({
@@ -944,13 +972,15 @@ export default async function handler(req, res) {
       return reply(redisLive, false);
     }
 
-    const trakt = await traktLive(uid);
-    if (trakt) {
+    const traktRes = await traktLive(uid);
+    if (traktRes?.live) {
       diag.picked = 'trakt-live';
-      return reply(trakt, false);
+      return reply(traktRes.live, false);
     }
+    traktIdleConfirmed = !!traktRes?.idleConfirmed;
 
     const nuvioCur = jparse(nuvioCurRaw);
+    currentNuvioCur = nuvioCur;
     addonLive = await nuvioLive(nuvioCur);
     S.addonLast = await nuvioLast(nuvioCur, jparse(nuvioHistRaw));
 
@@ -971,7 +1001,7 @@ export default async function handler(req, res) {
     if (!S.loaded || req.query?.force === '1') {
       S.loaded = true;
       const state = jparse(st);
-      if (state) Object.assign(S, { sig: state.sig || '', paused: state.paused || null, lastDone: state.lastDone || null, prevPaused: state.prevPaused || null,
+      if (state) Object.assign(S, { sig: state.sig || '', paused: state.paused || null, pausedList: state.pausedList || [], lastDone: state.lastDone || null, prevPaused: state.prevPaused || null,
         recentDone: state.recentDone || [], live: state.live || null });
       if (!S.out || req.query?.force === '1') S.out = jparse(last);
       if (req.query?.force === '1') S.sig = '';
@@ -982,7 +1012,7 @@ export default async function handler(req, res) {
     if (savedLast?.title && ts(savedLast.watchedAt) > ts(S.out?.watchedAt)) S.out = savedLast;
     const sharedState = jparse(st);
     if (sharedState && Number(sharedState.rebuiltAt || 0) > Number(S.rebuiltAt || 0)) {
-      Object.assign(S, { sig: sharedState.sig || '', paused: sharedState.paused || null, lastDone: sharedState.lastDone || null,
+      Object.assign(S, { sig: sharedState.sig || '', paused: sharedState.paused || null, pausedList: sharedState.pausedList || [], lastDone: sharedState.lastDone || null,
         prevPaused: sharedState.prevPaused || null, recentDone: sharedState.recentDone || [], live: sharedState.live || null, rebuiltAt: sharedState.rebuiltAt });
     }
     const sharedActs = jparse(actsRaw);
@@ -1010,7 +1040,7 @@ export default async function handler(req, res) {
     const rebuildEvery = (!S.paused && !S.lastDone) ? 60e3 : (addonLive || S.live ? 20e3 : 10 * 60e3);
     if (S.sig !== sig || req.query?.force === '1' || !S.rebuiltAt || Date.now() - S.rebuiltAt > rebuildEvery) {
       await rebuild(P, W); S.sig = sig; S.rebuiltAt = Date.now();
-      await rcmd(['SET', 'hub:simkl:state', JSON.stringify({ sig: S.sig, paused: S.paused, lastDone: S.lastDone, prevPaused: S.prevPaused, recentDone: S.recentDone || [], live: S.live, rebuiltAt: S.rebuiltAt }), 'EX', 30 * 86400]);
+      await rcmd(['SET', 'hub:simkl:state', JSON.stringify({ sig: S.sig, paused: S.paused, pausedList: S.pausedList || [], lastDone: S.lastDone, prevPaused: S.prevPaused, recentDone: S.recentDone || [], live: S.live, rebuiltAt: S.rebuiltAt }), 'EX', 30 * 86400]);
     }
     if (await resolveAddonLive()) return;
     const out = await present();
