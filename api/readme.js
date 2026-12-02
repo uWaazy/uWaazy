@@ -506,6 +506,7 @@ async function renderSvg(lang, { fresh = false, theme = 'dark' } = {}) {
 
   const lf = music?.lastfm || {};
   const sf = music?.statsfm || {};
+  const hasRealMusic = Boolean(lf.current?.title || lf.lastTrack?.title || lf.slides?.length || sf.slides?.length);
   const isMusicLive = Boolean(lf.live);
   const track = (isMusicLive ? (lf.current || lf.lastTrack) : (lf.lastTrack || lf.current)) || {
     title: 'Brace Face',
@@ -838,7 +839,7 @@ async function renderSvg(lang, { fresh = false, theme = 'dark' } = {}) {
   </a>
 </svg>`;
 
-  return svg;
+  return { svg, ok: hasRealMusic };
 }
 
 const PLACEHOLDER = (lang, theme = 'dark') => `<svg xmlns="http://www.w3.org/2000/svg" width="760" height="120" viewBox="0 0 760 120"><rect width="760" height="120" rx="20" fill="${theme === 'light' ? 'rgba(0,0,0,0.03)' : 'rgba(255,255,255,0.035)'}" stroke="${theme === 'light' ? 'rgba(0,0,0,0.11)' : 'rgba(255,255,255,0.10)'}"/><text x="380" y="66" text-anchor="middle" fill="${theme === 'light' ? '#59636e' : '#8a91a6'}" font-family="Segoe UI,Helvetica,Arial,sans-serif" font-size="16">${lang === 'pt' ? 'Atualizando…' : 'Updating…'}</text></svg>`;
@@ -861,10 +862,15 @@ export default async function handler(req, res) {
     let job = inflight.get(cacheKey);
     if (!job) {
       job = renderSvg(lang, { fresh, theme })
-        .then(async svg => {
-          svgMem.set(cacheKey, { at: Date.now(), svg });
-          await saveLastGood(cacheKey, svg);
-          return svg;
+        .then(async resObj => {
+          const svg = typeof resObj === 'string' ? resObj : resObj?.svg;
+          const ok = typeof resObj === 'string' ? true : Boolean(resObj?.ok);
+          if (svg && ok) {
+            svgMem.set(cacheKey, { at: Date.now(), svg });
+            await saveLastGood(cacheKey, svg);
+            return svg;
+          }
+          return null;
         })
         .finally(() => inflight.delete(cacheKey));
       inflight.set(cacheKey, job);
