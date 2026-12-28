@@ -16,6 +16,9 @@ for (const [name, changes, accepted] of [
   ['official', {}, true],
   ['description', { title: 'Test Artist - Test Song', description: 'The official music video for Test Song by Test Artist' }, true],
   ['unmarked', { title: 'Test Artist - Test Song' }, false],
+  ['album art with video link', { title: 'Test Artist - Test Song', description: 'Watch the official music video for Test Song' }, false],
+  ['auto generated single', { description: 'Provided to YouTube by Example Records' }, false],
+  ['single audio', { description: 'Official audio of Test Song' }, false],
   ['audio', { title: 'Test Artist - Test Song (Official Audio)' }, false],
   ['lyrics', { title: 'Test Artist - Test Song (Lyrics)' }, false],
   ['visualizer', { title: 'Test Artist - Test Song (Visualizer)' }, false],
@@ -43,6 +46,14 @@ for (const [name, patch] of [
     assert.deepEqual(result, []);
   });
 }
+
+test('prefer an explicitly labeled video over a match from the description', async () => {
+  const alternate = { ...candidate, id: '12345678901' };
+  const item = { ...metadata, id: alternate.id, snippet: { ...metadata.snippet,
+    title: 'Test Artist - Test Song', description: 'Music video by Test Artist performing Test Song' } };
+  const result = await officialVideos(track, track.name, [alternate, candidate], async () => ({ items: [item, metadata] }));
+  assert.deepEqual(result, [candidate, alternate]);
+});
 
 test('skip an unrelated first search result, verify the next one', async () => {
   const result = await officialVideos(track, track.name, [], async url => {

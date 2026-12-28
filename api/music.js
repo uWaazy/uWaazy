@@ -497,7 +497,7 @@ async function communityTimings(track) {
   if (!artists.length || !track.name) return [];
   const artist = artists[0];
   const spotifyId = track.externalIds?.spotify?.[0];
-  const key = 'official-v1:' + JSON.stringify([spotifyId, artists, track.name, track.durationMs]);
+  const key = 'official-v2:' + JSON.stringify([spotifyId, artists, track.name, track.durationMs]);
   if (videoRequests.has(key)) return videoRequests.get(key);
   const request = withCache('recent:' + key, 60e3, () => withSharedCache(key, 30 * 60e3, async () => {
     const cleanTitle = stripFeat(track.name);

@@ -98,7 +98,10 @@ html:has(body.video-only){overflow:hidden}
 .video-only .track-copy .track-time{font-size:12px;color:#fff}
 .video-only .track-copy .track-prog{margin-top:6px}
 .video-tools button:disabled{opacity:.55;cursor:default}
-.video-tools[data-retry] label,.video-tools[data-retry] #clip-audio{display:none}
+.clip-controls{display:flex;align-items:center;gap:6px}
+.video-tools[data-retry] .clip-controls{display:none}
+#clip-audio{width:38px;height:38px;justify-content:center;padding:0}
+#clip-audio[aria-pressed=true] .sound-off,#clip-audio[aria-pressed=false] .sound-on{display:none}
 .video-only .bgfx::after{display:none}
 .bgfx:has(.bg-yt-wrap.on) .bgl{animation-play-state:paused}
 @media(prefers-reduced-motion:reduce){.bg-yt-wrap{transition:none}}
@@ -372,12 +375,14 @@ canvas{display:block;width:100%;height:auto;image-rendering:pixelated;touch-acti
   .lang-sw{margin-top:8px}
 }
 @media(min-width:1000px) and (hover:hover) and (pointer:fine){
-  .hub .video-tools label{position:absolute;z-index:4;left:calc(100% + 8px);top:50%;transform:translateY(-50%);flex-direction:column;gap:10px;padding:12px 6px;background:#101116de;border-radius:20px;opacity:0;transition:opacity .18s}
-  .hub .video-tools label::before{content:"";position:absolute;inset:0 100% 0 -30px}
-  .hub .video-tools label:hover,.hub .video-tools label:focus-within{opacity:1}
-  .hub .video-tools label span{writing-mode:vertical-rl;transform:rotate(180deg)}
-  .hub .video-tools label input{writing-mode:vertical-lr;direction:rtl;width:22px;height:124px}
-  .hub .video-tools output{text-align:center}
+  .clip-controls{position:absolute;z-index:4;left:calc(100% + 8px);top:50%;transform:translateY(-50%);flex-direction:column;opacity:0;transition:opacity .18s}
+  #clip-dock .clip-controls{top:auto;bottom:12px;transform:none}
+  .clip-controls::before{content:"";position:absolute;inset:0 100% 0 -30px}
+  .clip-controls:hover,.clip-controls:has(:focus-visible){opacity:1}
+  .clip-controls label{flex-direction:column;gap:10px;padding:12px 6px;background:#101116de;border-radius:20px}
+  .clip-controls label span{writing-mode:vertical-rl;transform:rotate(180deg)}
+  .clip-controls label input{writing-mode:vertical-lr;direction:rtl;width:22px;height:124px}
+  .clip-controls output{text-align:center}
 }
 @media(max-width:560px){
   .hub{padding:16px;border-radius:18px}
@@ -438,8 +443,16 @@ canvas{display:block;width:100%;height:auto;image-rendering:pixelated;touch-acti
     <div class="sec">
       <div class="lbl"><span data-i18n="listening">Listening</span>
         <div class="video-tools" id="video-tools" hidden>
-          <label><span data-i18n="clipBlur"></span><input type="range" id="clip-blur" min="0" max="100" value="30"><output for="clip-blur" id="clip-blur-value">30%</output></label>
-          <button type="button" id="clip-audio" aria-pressed="false" data-i18n="audioOff"></button>
+          <div class="clip-controls">
+            <label><span data-i18n="clipBlur"></span><input type="range" id="clip-blur" min="0" max="100" value="30"><output for="clip-blur" id="clip-blur-value">30%</output></label>
+            <button type="button" id="clip-audio" aria-pressed="false">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M3 9h4l5-4v14l-5-4H3z"/>
+                <path class="sound-off" d="m16 10 5 5m0-5-5 5"/>
+                <path class="sound-on" d="M16 8a6 6 0 0 1 0 8m3-11a10 10 0 0 1 0 14"/>
+              </svg>
+            </button>
+          </div>
           <button type="button" id="focus-video" data-i18n="focusVideo"></button>
         </div>
       </div>
@@ -771,6 +784,7 @@ document.querySelectorAll('.tab').forEach(t=>t.addEventListener('click',()=>{
   document.querySelectorAll('.tab').forEach(x=>x.setAttribute('aria-selected',x===t));
   document.querySelectorAll('.panel').forEach(p=>p.classList.toggle('on',p.id==='p-'+t.dataset.tab));
   game.active=t.dataset.tab==='game'; if(game.active){SFX.unlock();startLoop()}else{SFX.stopAll()}
+  syncGameAudio();
 }));
 
 const rtf=(()=>{try{return new Intl.RelativeTimeFormat(LANG,{numeric:'always'})}catch{return null}})();
@@ -804,7 +818,7 @@ const NP_URL='https://widget.nowplaying.site/NCHtxlyDh553sEwM';
 const NP={lastLive:0,lf:null,key:'',busy:false,off:false,mode:(Q.get('player')||'auto').toLowerCase()};
 const musicLive=()=>Date.now()-NP.lastLive<45e3;
 const npNum=k=>{const v=parseFloat(Q.get(k));return isNaN(v)?null:v};
-const yt = { wrap: null, player: null, ready: false, id: null, timing: null, failed: new Set(), timer: 0 };
+const yt = { wrap: null, player: null, ready: false, id: null, timing: null, failed: new Set(), timer: 0, audioWanted: null, gameMuted: false, ended: false };
 const background = document.querySelector('.bgfx');
 
 function clearYt(replacing = false) {
@@ -813,9 +827,11 @@ function clearYt(replacing = false) {
   const wrap = yt.wrap;
   yt.wrap = null;
   yt.ready = false; yt.id = null; yt.timing = null;
+  yt.ended = false;
+  yt.hasPlayed = false;
   if (yt.player) { try { yt.player.destroy(); } catch {} yt.player = null; }
   wrap?.remove();
-  setClipAudio(false);
+  applyClipAudio();
   if (!replacing) {
     yt.retry = null;
     yt.blocked = false;
@@ -826,7 +842,7 @@ function clearYt(replacing = false) {
 
 function syncYt() {
   const player = yt.player;
-  if (!player || !yt.ready || !yt.timing || yt.blocked) return;
+  if (!player || !yt.ready || !yt.timing || yt.blocked || yt.ended) return;
   const track = NP.lf?.current;
   if (!musicLive() || !track?.sampledAt || !Number.isFinite(track.progressMs)) return clearYt();
   if (document.hidden) {
@@ -860,6 +876,7 @@ function offerClip(timing, label, reason) {
 }
 
 function setYtClip(timing, manual = false) {
+  if (yt.ended && yt.id === timing?.id) return false;
   if (!timing || !/^[\w-]{11}$/.test(timing.id)) { clearYt(); return false; }
   if (!manual && yt.retry?.id === timing.id) return false;
   yt.retry = null;
@@ -946,9 +963,17 @@ function setYtClip(timing, manual = false) {
         },
         onStateChange: e => {
           if (yt.wrap !== wrap) return;
-          if (e.data === 0) return fail('ended');
+          if (e.data === 0 && yt.hasPlayed) {
+            yt.ended = true;
+            wrap.classList.remove('on');
+            focusVideo(false);
+            videoTools.hidden = true;
+            return;
+          }
           if (e.data === 2 || e.data === -1) yt.wrap.classList.remove('on');
           if (e.data === 1) {
+            if (!yt.hasPlayed) applyClipAudio();
+            yt.hasPlayed = true;
             clearTimeout(yt.timeout);
             yt.retry = null;
             yt.blocked = false;
@@ -970,17 +995,25 @@ const videoTools = $('video-tools');
 const toolsHome = videoTools.parentElement;
 const trackCopy = document.querySelector('#track-view .track-copy');
 const trackHome = trackCopy.parentElement;
-function setClipAudio(enabled) {
+function syncGameAudio() {
+  yt.gameMuted = game.active && game.run;
+  applyClipAudio();
+}
+function applyClipAudio() {
   const button = $('clip-audio');
-  if (enabled && !yt.ready) return;
+  let enabled = yt.audioWanted === true && yt.ready && !yt.gameMuted;
   try {
     if (enabled) yt.player.unMute();
     else yt.player?.mute();
   } catch { enabled = false; }
   button.setAttribute('aria-pressed', String(enabled));
-  button.textContent = T(enabled ? 'audioOn' : 'audioOff');
+  button.title = T(enabled ? 'audioOff' : 'audioOn');
+  button.setAttribute('aria-label', button.title);
 }
-$('clip-audio').onclick = () => setClipAudio($('clip-audio').getAttribute('aria-pressed') !== 'true');
+$('clip-audio').onclick = () => {
+  yt.audioWanted = $('clip-audio').getAttribute('aria-pressed') !== 'true';
+  applyClipAudio();
+};
 $('clip-blur').oninput = event => {
   const value = event.target.valueAsNumber;
   background.style.setProperty('--clip-blur', value / 5 + 'px');
@@ -988,7 +1021,13 @@ $('clip-blur').oninput = event => {
 };
 function focusVideo(active) {
   if (document.body.classList.contains('video-only') === active) return;
-  if (active) $('clip-dock').append(trackCopy, videoTools);
+  if (active) {
+    if (yt.audioWanted === null) {
+      yt.audioWanted = true;
+      applyClipAudio();
+    }
+    $('clip-dock').append(trackCopy, videoTools);
+  }
   else {
     trackHome.append(trackCopy);
     toolsHome.append(videoTools);
@@ -1009,8 +1048,47 @@ document.addEventListener('keydown', event => {
   if (event.key === 'Escape') focusVideo(false);
 });
 function trackPosition(track) {
-  const elapsed = track.paused || !track.sampledAt ? 0 : Date.now() - track.sampledAt;
+  const anchor = track.clock;
+  if (anchor) return anchor.position + (track.paused ? 0 : Math.max(0, performance.now() - anchor.at));
+  const elapsed = track.paused || !track.sampledAt ? 0 : Math.max(0, Date.now() - track.sampledAt);
   return Math.max(0, (Number(track.progressMs) || 0) + elapsed);
+}
+
+function updateTrackClock(current, previous) {
+  const now = performance.now();
+  const last = previous?.clock;
+  if (!current.sampledAt || !Number.isFinite(current.progressMs)) {
+    if (last) {
+      current.clock = last;
+      for (const key of ['progressMs','sampledAt','durationMs','paused']) current[key] = previous[key];
+    }
+    return;
+  }
+  const position = current.progressMs + (current.paused ? 0 : Math.max(0, Date.now() - current.sampledAt));
+  const next = { position, at: now, sample: current.sampledAt, raw: current.progressMs };
+  current.clock = next;
+  if (!last) return;
+  if (next.sample <= last.sample) {
+    current.clock = last;
+    current.paused = previous.paused;
+    return;
+  }
+  if (current.paused || previous.paused) return;
+  const expected = last.position + now - last.at;
+  if (next.raw === last.raw) {
+    current.clock = { ...last, sample: next.sample };
+    return;
+  }
+  const repeat = expected >= current.durationMs - 3000 && next.raw < 15000 && next.raw < last.raw;
+  if (position < expected - 3000 && !repeat) {
+    const pending = last.pending;
+    const confirmed = pending && next.raw > pending.raw &&
+      Math.abs((next.raw - pending.raw) - (next.sample - pending.sample)) < 2000;
+    if (confirmed) return;
+    current.clock = { ...last, sample: next.sample, pending: pending?.raw === next.raw ? pending : next };
+    return;
+  }
+  if (!repeat) next.position = Math.max(expected, position);
 }
 
 function clipPosition(seconds, timing) {
@@ -1133,11 +1211,13 @@ function renderTrack(){
   if(key!==NP.key){
     NP.key=key;
     yt.failed.clear();
+    if(yt.wrap && key)clearYt(true);
     if(!key)clearNp();
   }
   const enabled=!document.body.classList.contains('no-bg');
   const full=enabled&&!NP.off;
-  const ytTiming=full&&live&&Array.isArray(track?.timings)?track.timings.find(t=>t&&/^[\w-]{11}$/.test(t.id)&&!yt.failed.has(t.id)):null;
+  const candidate=Array.isArray(track?.timings)?track.timings.find(t=>t&&/^[\w-]{11}$/.test(t.id)&&!yt.failed.has(t.id)):null;
+  const ytTiming=full&&live?(yt.timing||candidate):null;
   if(ytTiming && track.sampledAt && Number.isFinite(track.progressMs) && !track.paused && trackPosition(track)<track.durationMs){
     setYtClip(ytTiming);
   }else{
@@ -1149,16 +1229,23 @@ function renderTrack(){
 }
 function renderLastfmPlayback(lf){
   if(lf?.error)return;
-  NP.lastLive=lf?.live?Date.now():0;
   const previous=NP.lf?.current;
-  if(previous && lf.current && previous.title===lf.current.title && previous.artist===lf.current.artist &&
-      (!previous.spotifyId || !lf.current.spotifyId || previous.spotifyId===lf.current.spotifyId)){
+  const current=lf.current;
+  const same=previous && current && (previous.spotifyId && current.spotifyId
+    ? previous.spotifyId===current.spotifyId
+    : previous.title===current.title && previous.artist===current.artist);
+  if(current?.sampledAt && previous?.clock && current.sampledAt<previous.clock.sample)return;
+  NP.lastLive=lf.live?Date.now():0;
+  if(same){
     if(!lf.trackInfo)lf.trackInfo=NP.lf.trackInfo;
-    if(!lf.current.paused && !previous.paused && previous.sampledAt && previous.progressMs===lf.current.progressMs &&
-       Date.now()-previous.sampledAt<15000)lf.current.sampledAt=previous.sampledAt;
-    if(lf.current.timings==null && previous.timings?.length && previous.spotifyId===lf.current.spotifyId && Date.now()-previous.sampledAt<15000)lf.current.timings=previous.timings;
-    if(!lf.current.sampledAt && previous.sampledAt && Date.now()-previous.sampledAt<30000){
-      for(const field of ['progressMs','sampledAt','durationMs','paused'])lf.current[field]=previous[field];
+    current.spotifyId ||= previous.spotifyId;
+    current.timings ??= previous.timings;
+  }
+  if(current && lf.live){
+    updateTrackClock(current,same?previous:null);
+    if(same && trackPosition(current)<trackPosition(previous)-3000){
+      yt.failed.clear();
+      if(yt.ended)clearYt(true);
     }
   }
   NP.lf=lf;renderTrack();
@@ -2098,12 +2185,14 @@ function start(){
   SFX.unlock();
   SFX.stopAll();
   Object.assign(game,{run:true,score:0,speed:3.8,obs:[],f:0,gap:235,nextBey:140+Math.floor(Math.random()*220)});
+  syncGameAudio();
   Object.assign(game.fire,{state:'idle',t:0,next:300,item:null,bg:0,parts:[],banner:0});
   game.k.y=GY;game.k.dy=0;$('over').classList.add('off');
 }
 function jump(){SFX.unlock();if(!game.run){start();return}if(game.k.y>=GY){game.k.dy=JUMP}}
 function over(){
   game.run=false;
+  syncGameAudio();
   SFX.stopAll();
   if(game.score>game.hi){game.hi=game.score;$('hi').textContent=pad(game.hi);try{localStorage.setItem('wg-hi',Math.floor(game.hi))}catch(e){}}
   $('over-t').textContent=T('gameOver');$('over').classList.remove('off');
