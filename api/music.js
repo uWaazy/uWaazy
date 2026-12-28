@@ -483,38 +483,17 @@ async function videoMetadata(route, query) {
   } catch { return null; }
 }
 
-const videoText = value => String(value || '').normalize('NFKD').toLowerCase()
-  .replace(/\p{M}/gu, '').replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
-
-async function matchesMusicVideo(candidate, track) {
-  const artist = videoText(track.artists[0].name);
-  const song = videoText(stripFeat(track.name));
-  if (!artist || !song) return false;
-  const url = 'https://www.youtube.com/watch?v=' + candidate.id;
-  const meta = await safeJson('https://www.youtube.com/oembed?format=json&url=' + encodeURIComponent(url), 2500);
-  if (!meta?.title || !meta.author_name) return false;
-  const channel = videoText(meta.author_name).replace(/\s*vevo$/, '').replaceAll(' ', '');
-  const artistKey = artist.replaceAll(' ', '');
-  if (channel !== artistKey) return false;
-  const title = videoText(meta.title);
-  const full = artist + ' ' + song;
-  const base = title.replace(/ (?:official music video|official video|music video|videoclipe oficial|video oficial|clip officiel|mv)$/, '');
-  if (base !== title) return base === full || base === song;
-  const handle = /^https:\/\/www\.youtube\.com\/@([^/?#]+)$/i.exec(meta.author_url || '')?.[1];
-  return candidate.linked && title === full && videoText(candidate.title) === full &&
-    videoText(handle).replaceAll(' ', '') === artistKey;
-}
-
 async function communityTimings(track) {
-  const artist = track.artists?.[0]?.name;
-  if (!artist || !track.name) return [];
+  const artists = track.artists?.map(a => a?.name).filter(Boolean) || [];
+  if (!artists.length || !track.name) return [];
+  const artist = artists[0];
   const spotifyId = track.externalIds?.spotify?.[0];
-  const key = JSON.stringify([spotifyId, artist, track.name, track.durationMs]);
+  const key = JSON.stringify([spotifyId, artists, track.name, track.durationMs]);
   return withCache('timings:' + key, 30 * 60e3, async () => {
     const cleanTitle = stripFeat(track.name);
     const queries = [...new Set([
       `artist:"${artist}" track:"${track.name}"`,
-      `artist:"${artist}" track:"${cleanTitle}"`,
+      ...artists.slice(0, 3).map(name => `artist:"${name}" track:"${cleanTitle}"`),
       `${artist} ${cleanTitle}`
     ].filter(Boolean))];
     const recording = String(track.isrc || '').toUpperCase();
@@ -527,7 +506,7 @@ async function communityTimings(track) {
     for (const results of searches) {
       const matches = (results?.data || []).filter(row => {
         const titleOk = sameText(stripFeat(row.title), cleanTitle);
-        const artistOk = sameText(row.artist?.name, artist);
+        const artistOk = artists.some(name => sameText(row.artist?.name, name));
         return titleOk && artistOk && Math.abs(row.duration * 1000 - track.durationMs) < 3500 && /^[A-Z]{2}[A-Z0-9]{3}\d{7}$/.test(row.isrc);
       });
       for (const m of matches) isrcSet.add(m.isrc);
@@ -541,7 +520,7 @@ async function communityTimings(track) {
       const lookup = new URLSearchParams(query);
       lookup.set('useCommunity', 'true');
       lookup.set('trackName', track.name);
-      lookup.set('trackArtists', track.artists.map(a => a.name).join(', '));
+      lookup.set('trackArtists', artists.join(', '));
       if (track.albums?.[0]?.name) lookup.set('album', track.albums[0].name);
       const [community, match] = await Promise.all([
         videoMetadata('community', query),
@@ -556,14 +535,12 @@ async function communityTimings(track) {
       }
       return videos
         .filter(v => v && (!v.isrc || v.isrc === isrc))
-        .filter(v => typeof v?.youtubeVideoId === 'string' && /^[\w-]{11}$/.test(v.youtubeVideoId) && Number(v.likes ?? 0) >= Number(v.dislikes ?? 0))
+        .filter(v => typeof v?.youtubeVideoId === 'string' && /^[\w-]{11}$/.test(v.youtubeVideoId))
         .map(v => ({
           id: v.youtubeVideoId,
-          title: v.youtubeTitle,
-          linked: Boolean(spotifyId && v.spotifyTrackId === spotifyId && v.isrc === isrc),
           start: Math.max(0, Math.min(3600, Number(v.startTime ?? v.captionStartTime) || 0)),
           best: v.youtubeVideoId === best?.youtubeVideoId ? 1 : 0,
-          score: Number(v.score || 0),
+          score: Number(v.score ?? (Number(v.likes || 0) - Number(v.dislikes || 0))) || 0,
           skips: Array.isArray(v.skipSegments) ? v.skipSegments.slice(0, 10).map(s => ({
             start: Number(s?.start), end: Number(s?.end)
           })).filter(s => s.start >= 0 && s.end > s.start && s.end <= 3600).sort((a, b) => a.start - b.start) : []
@@ -575,8 +552,7 @@ async function communityTimings(track) {
       seen.add(v.id);
       return true;
     });
-    const verified = await Promise.all(merged.slice(0, 4).map(v => matchesMusicVideo(v, track)));
-    return merged.filter((_, i) => verified[i]).map(({ id, start, skips }) => ({ id, start, skips }));
+    return merged.slice(0, 20).map(({ id, start, skips }) => ({ id, start, skips }));
   });
 }
 
