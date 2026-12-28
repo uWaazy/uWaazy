@@ -470,10 +470,24 @@ const sameText = (a, b) => Boolean(a && b) && a.trim().normalize().toLowerCase()
 
 const stripFeat = s => String(s || '').replace(/\s*[\(\[]\s*(?:feat|ft|with)\.?\s+[^\)\]]+[\)\]]/gi, '').replace(/\s*-\s*remaster(?:ed)?(?:\s+\d{4})?/gi, '').trim();
 
+async function videoMetadata(route, query) {
+  try {
+    const response = await fetch('https://ivlis.kr/ivLyrics/openvideo/' + route + '?' + query, {
+      headers: { 'User-Agent': UA }, signal: AbortSignal.timeout(3500)
+    });
+    if (!response.ok || response.headers.get('X-ivLyrics-Decoy') === '1') return null;
+    const result = await response.json();
+    if (!result?.success || !result.data) return null;
+    if (result.data.isrc && result.data.isrc !== query.get('isrc')) return null;
+    return result;
+  } catch { return null; }
+}
+
 async function communityTimings(track) {
   const artist = track.artists?.[0]?.name;
   if (!artist || !track.name) return [];
-  const key = JSON.stringify([artist, track.name, track.durationMs]);
+  const spotifyId = track.externalIds?.spotify?.[0];
+  const key = JSON.stringify([spotifyId, artist, track.name, track.durationMs]);
   return withCache('timings:' + key, 30 * 60e3, async () => {
     const cleanTitle = stripFeat(track.name);
     const nTitle = norm(cleanTitle);
@@ -483,10 +497,14 @@ async function communityTimings(track) {
       `artist:"${artist}" track:"${cleanTitle}"`,
       `${artist} ${cleanTitle}`
     ].filter(Boolean))];
+    const recording = String(track.isrc || '').toUpperCase();
     const isrcSet = new Set();
-    for (const q of queries) {
+    if (/^[A-Z]{2}[A-Z0-9]{3}\d{7}$/.test(recording)) isrcSet.add(recording);
+    const searches = isrcSet.size ? [] : await Promise.all(queries.map(q => {
       const params = new URLSearchParams({ q, limit: 10 });
-      const results = await safeJson('https://api.deezer.com/search?' + params, 3000);
+      return safeJson('https://api.deezer.com/search?' + params, 3000);
+    }));
+    for (const results of searches) {
       const matches = (results?.data || []).filter(row => {
         const rTitle = norm(stripFeat(row.title));
         const rArtist = norm(row.artist?.name);
@@ -499,19 +517,31 @@ async function communityTimings(track) {
     }
     const isrcs = [...isrcSet].slice(0, 4);
     if (!isrcs.length) return [];
-    const spotifyId = track.externalIds?.spotify?.[0];
-    const lookups = await Promise.all(isrcs.map(async isrc => {
+    const lookups = await Promise.all(isrcs.map(async (isrc, index) => {
       const query = new URLSearchParams({ isrc });
       if (spotifyId) query.set('trackId', spotifyId);
-      const result = await safeJson('https://ivlis.kr/ivLyrics/openvideo/community?' + query, 3000);
-      if (!result?.success || !Array.isArray(result.data?.videos)) return [];
-      const bestId = result.data.bestVideo?.youtubeVideoId;
-      return result.data.videos
+      const lookup = new URLSearchParams(query);
+      lookup.set('useCommunity', 'true');
+      lookup.set('trackName', track.name);
+      lookup.set('trackArtists', track.artists.map(a => a.name).join(', '));
+      if (track.albums?.[0]?.name) lookup.set('album', track.albums[0].name);
+      const [community, match] = await Promise.all([
+        videoMetadata('community', query),
+        index === 0 && spotifyId ? videoMetadata('youtube', lookup) : null
+      ]);
+      const best = community?.data.bestVideo;
+      const videos = Array.isArray(community?.data.videos) ? [...community.data.videos] : [];
+      if (best && !videos.some(v => v?.youtubeVideoId === best.youtubeVideoId)) videos.push(best);
+      if (Array.isArray(match?.communityVideos)) videos.push(...match.communityVideos);
+      if (match?.data.youtubeVideoId && !videos.some(v => v?.youtubeVideoId === match.data.youtubeVideoId)) {
+        videos.push(match.data);
+      }
+      return videos
         .filter(v => typeof v?.youtubeVideoId === 'string' && /^[\w-]{11}$/.test(v.youtubeVideoId) && Number(v.likes ?? 0) >= Number(v.dislikes ?? 0))
         .map(v => ({
           id: v.youtubeVideoId,
-          start: Math.max(0, Math.min(3600, Number(v.startTime) || 0)),
-          best: v.youtubeVideoId === bestId ? 1 : 0,
+          start: Math.max(0, Math.min(3600, Number(v.startTime ?? v.captionStartTime) || 0)),
+          best: v.youtubeVideoId === best?.youtubeVideoId ? 1 : 0,
           score: Number(v.score || 0),
           skips: Array.isArray(v.skipSegments) ? v.skipSegments.slice(0, 10).map(s => ({
             start: Number(s?.start), end: Number(s?.end)
