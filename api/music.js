@@ -1,4 +1,5 @@
 import { rcmd } from '../lib/redis.js';
+import { officialVideos, words } from '../lib/music-video.js';
 
 const LASTFM_USER = (process.env.LASTFM_USER || process.env.LASTFM_USERNAME || 'WagnerSilva17').trim();
 const LASTFM_KEY = (process.env.LASTFM_API_KEY || '').trim();
@@ -489,13 +490,16 @@ async function videoMetadata(route, query) {
   } catch { return null; }
 }
 
+const videoRequests = new Map();
+
 async function communityTimings(track) {
   const artists = track.artists?.map(a => a?.name).filter(Boolean) || [];
   if (!artists.length || !track.name) return [];
   const artist = artists[0];
   const spotifyId = track.externalIds?.spotify?.[0];
-  const key = JSON.stringify([spotifyId, artists, track.name, track.durationMs]);
-  return withCache('timings:' + key, 30 * 60e3, async () => {
+  const key = 'official-v1:' + JSON.stringify([spotifyId, artists, track.name, track.durationMs]);
+  if (videoRequests.has(key)) return videoRequests.get(key);
+  const request = withCache('recent:' + key, 60e3, () => withSharedCache(key, 30 * 60e3, async () => {
     const cleanTitle = stripFeat(track.name);
     const queries = [...new Set([
       `artist:"${artist}" track:"${track.name}"`,
@@ -511,7 +515,7 @@ async function communityTimings(track) {
     }));
     for (const results of searches) {
       const matches = (results?.data || []).filter(row => {
-        const titleOk = sameText(stripFeat(row.title), cleanTitle);
+        const titleOk = words(stripFeat(row.title)) === words(cleanTitle);
         const artistOk = artists.some(name => sameText(row.artist?.name, name));
         return titleOk && artistOk && Math.abs(row.duration * 1000 - track.durationMs) < 3500 && /^[A-Z]{2}[A-Z0-9]{3}\d{7}$/.test(row.isrc);
       });
@@ -519,7 +523,6 @@ async function communityTimings(track) {
       if (isrcSet.size >= 4) break;
     }
     const isrcs = [...isrcSet].slice(0, 4);
-    if (!isrcs.length) return [];
     const lookups = await Promise.all(isrcs.map(async (isrc, index) => {
       const query = new URLSearchParams({ isrc });
       if (spotifyId) query.set('trackId', spotifyId);
@@ -558,8 +561,11 @@ async function communityTimings(track) {
       seen.add(v.id);
       return true;
     });
-    return merged.slice(0, 20).map(({ id, start, skips }) => ({ id, start, skips }));
-  });
+    const candidates = merged.slice(0, 20).map(({ id, start, skips }) => ({ id, start, skips }));
+    return officialVideos(track, cleanTitle, candidates, safeJson);
+  }, Array.isArray)).finally(() => videoRequests.delete(key));
+  videoRequests.set(key, request);
+  return request;
 }
 
 async function getClipSync(current) {
