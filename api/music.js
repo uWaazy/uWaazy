@@ -485,8 +485,14 @@ async function communityTimings(track) {
     if (spotifyId) query.set('trackId', spotifyId);
     const result = await fetchJson('https://ivlis.kr/ivLyrics/openvideo/community?' + query, 3000);
     if (!result.success || !Array.isArray(result.data?.videos)) throw new Error('Timing lookup failed');
-    return result.data.videos.filter(v => /^[\w-]{11}$/.test(v.youtubeVideoId) && Number(v.likes ?? 0) >= Number(v.dislikes ?? 0))
-      .sort((a, b) => b.score - a.score).slice(0, 20).map(v => ({
+    const bestId = result.data.bestVideo?.youtubeVideoId;
+    const eligible = result.data.videos.filter(v =>
+      typeof v?.youtubeVideoId === 'string' && /^[\w-]{11}$/.test(v.youtubeVideoId) &&
+      Number(v.likes ?? 0) >= Number(v.dislikes ?? 0)
+    );
+    eligible.sort((a, b) => Number(b.youtubeVideoId === bestId) - Number(a.youtubeVideoId === bestId) ||
+      Number(b.score || 0) - Number(a.score || 0));
+    return eligible.slice(0, 20).map(v => ({
         id: v.youtubeVideoId,
         start: Math.max(0, Math.min(3600, Number(v.startTime) || 0)),
         skips: Array.isArray(v.skipSegments) ? v.skipSegments.slice(0, 10).map(s => ({
@@ -560,9 +566,9 @@ async function getLastfmRecent({ forceLb = false, sync = false } = {}) {
 
 const firstEntry = v => Array.isArray(v) ? v[0] : v || null;
 
-async function getLastfm({ forceLb = false } = {}) {
+async function getLastfm({ forceLb = false, sync = false } = {}) {
   const useLb = forceLb || MUSIC_PROVIDER === 'listenbrainz' || !LASTFM_KEY || Date.now() < lfDownUntil;
-  const recentPromise = getLastfmRecent({ forceLb: useLb });
+  const recentPromise = getLastfmRecent({ forceLb: useLb, sync });
   const aggregatesPromise = useLb
     ? getListenBrainzAggregates()
     : withSharedCache(`lf-agg:${LASTFM_USER}`, 10 * 60e3, async () => {
@@ -1062,15 +1068,16 @@ export default async function handler(req, res) {
   res.setHeader('CDN-Cache-Control', 'no-store');
   res.setHeader('Vercel-CDN-Cache-Control', 'no-store');
   const forceLb = String(req.query?.provider || '').toLowerCase() === 'listenbrainz';
+  const sync = req.query?.sync === '1';
   if (req.query?.recent === '1') {
     try {
-      const recent = await getLastfmRecent({ forceLb, sync: req.query?.sync === '1' });
+      const recent = await getLastfmRecent({ forceLb, sync });
       return res.status(200).json({ lastfm: recent });
     } catch (error) {
       return res.status(502).json({ lastfm: { error: error?.message || 'Last.fm unavailable' } });
     }
   }
-  const [lastfmResult, statsfmResult] = await Promise.allSettled([getLastfm({ forceLb }), getStatsfm()]);
+  const [lastfmResult, statsfmResult] = await Promise.allSettled([getLastfm({ forceLb, sync }), getStatsfm()]);
   return res.status(200).json({
     lastfm: lastfmResult.status === 'fulfilled' ? lastfmResult.value : { error: lastfmResult.reason?.message || 'Last.fm unavailable' },
     statsfm: statsfmResult.status === 'fulfilled' ? statsfmResult.value : { error: statsfmResult.reason?.message || 'stats.fm unavailable' }

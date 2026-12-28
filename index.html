@@ -35,8 +35,8 @@ body.no-bg .bgfx{display:none!important}
 .bg-video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;opacity:0;transition:opacity .35s;pointer-events:none}
 .bg-video.on{opacity:.72}
 .video-tools{display:flex;align-items:center;flex-wrap:wrap;justify-content:flex-end;gap:6px}
-.video-tools button,#restore-hub{cursor:pointer;border:1px solid var(--line);border-radius:99px;background:#10131ce6;color:var(--text);padding:6px 11px;font:inherit;font-weight:600}
-.video-tools button:hover,#restore-hub:hover{border-color:var(--cyan);color:var(--cyan)}
+.video-tools button,.video-tools a,#restore-hub{cursor:pointer;border:1px solid var(--line);border-radius:99px;background:#10131ce6;color:var(--text);padding:6px 11px;font:inherit;font-weight:600}
+.video-tools button:hover,.video-tools a:hover,#restore-hub:hover{border-color:var(--cyan);color:var(--cyan)}
 .no-bg .video-tools,.video-tools[hidden]{display:none}
 #restore-hub{position:fixed;right:16px;top:max(16px,env(safe-area-inset-top));z-index:5;padding:10px 16px}
 body.video-only{overflow:hidden}
@@ -347,13 +347,10 @@ canvas{display:block;width:100%;height:auto;image-rendering:pixelated;touch-acti
     <div class="sec">
       <div class="lbl"><span data-i18n="listening">Listening</span>
         <div class="video-tools" id="video-tools" hidden>
-          <input type="file" id="clip-files" accept="video/*" multiple hidden>
-          <button type="button" id="choose-clip" data-i18n="localClip"></button>
-          <button type="button" id="clear-clip" data-i18n="clearClip" hidden></button>
+          <a id="open-clip" target="_blank" rel="noopener noreferrer" data-i18n="openClip" hidden></a>
           <button type="button" id="focus-video" data-i18n="focusVideo" hidden></button>
         </div>
       </div>
-      <div class="meta" id="clip-status" role="status" hidden></div>
       <div class="player">
         <div class="pl">
           <div class="frame" id="pf">
@@ -563,7 +560,7 @@ const $=id=>document.getElementById(id);
 
 const I18N={
 en:{history:'Recent history',liveNow:'LIVE',listening:'Listening',watching:'Watching',playing:'Playing',open:'open ↗',onSimkl:'on Simkl',onYgp:'on Your Gamer Profile',onGh:'on GitHub',
- localClip:'Local video',clearClip:'Remove',focusVideo:'Hide hub',restoreHub:'Back to hub',clipError:'Could not play this video.',clipWait:'Waiting for playback position…',clipMatch:'No matching local video.',clipBasic:'Synced to track position',clipCommunity:'Synced with ivLyrics',
+ openClip:'YouTube ↗',focusVideo:'Hide hub',restoreHub:'Back to hub',
  nowListening:'Listening now',lastTrack:'Last track',noTrack:'No recent track',noScrobbles:'No recent scrobbles yet',previewPlay:'Play 30s preview',previewPause:'Pause preview',lfLoading:'Loading Last.fm…',lfChecking:'Checking recent scrobbles',lfDown:'Last.fm temporarily unavailable',retrying:'Retrying automatically',
  lfTotalLabel:'Last.fm · total scrobbles',lfTrack7d:'Last.fm · top track / week',lfAlbum7d:'Last.fm · top album / week',lfArtist7d:'Last.fm · top artist / week',lfTop:'Last.fm · top album / 6 mos',lfAlbumAll:'Last.fm · top album / total',lfTrackAll:'Last.fm · top track / total',lfArtist1y:'Last.fm · top artist / 1 year',lfArtistAll:'Last.fm · top artist / total',lfLoved:'Last.fm · loved tracks',lovedWord:'loved tracks',inProfile:'scrobbles in profile',lastWeek:'last 7 days',lastYear:'last 12 months',allTime:'all time',
  sfTotalLabel:'stats.fm · total streams',sfHours24h:'stats.fm · today (24h)',sfHours7d:'stats.fm · last 7 days',sfTrack24h:'stats.fm · top track / 24h',sfTrack7d:'stats.fm · top track / week',sfAlbum7d:'stats.fm · top album / week',sfArtist7d:'stats.fm · top artist / week',sfTop:'stats.fm · top album / 4 wks',sfTrack4w:'stats.fm · top track / 4 wks',sfArtist4w:'stats.fm · top artist / 4 wks',sfTrack6m:'stats.fm · top track / 6 mos',sfAlbum6m:'stats.fm · top album / 6 mos',sfArtist6m:'stats.fm · top artist / 6 mos',sfTrackAll:'stats.fm · top track / total',sfAlbumAll:'stats.fm · top album / total',sfArtistAll:'stats.fm · top artist / total',sfGenre4w:'stats.fm · top genre / 4 wks',sfPlaylist4w:'stats.fm · top playlist / 4 wks',
@@ -576,7 +573,7 @@ en:{history:'Recent history',liveNow:'LIVE',listening:'Listening',watching:'Watc
  ghLatest:'Latest activity',ghProfile:'GitHub profile',justNow:'just now',stacksBtn:'Stacks',devStack:'DEVELOPER STACK',stacksTitle:'STACKS & LANGUAGES',expand:'expand',collapse:'collapse',stLanguages:'LANGUAGES',stPlatforms:'PLATFORMS',stData:'DATA',stTools:'TOOLS',publicRepos:'public repositories analyzed',
  gameJump:"Jump over Taylor's trophy!",gameStart:'Tap, click or press Space to start',gameOver:'Taylor had the trophy.',gameBtn:'KANYE JUMP (TAP / SPACE)',hi:'HI',score:'SCORE',gameFire:'IMMA LET YOU FINISH…'},
 pt:{history:'Histórico recente',liveNow:'AO VIVO',listening:'Ouvindo',watching:'Assistindo',playing:'Jogando',open:'abrir ↗',onSimkl:'no Simkl',onYgp:'no Your Gamer Profile',onGh:'no GitHub',
- localClip:'Vídeo local',clearClip:'Remover',focusVideo:'Ocultar hub',restoreHub:'Voltar ao hub',clipError:'Não foi possível reproduzir o vídeo.',clipWait:'Aguardando a posição da faixa…',clipMatch:'Nenhum vídeo local correspondente.',clipBasic:'Sincronizado pela posição da faixa',clipCommunity:'Sincronizado com o ivLyrics',
+ openClip:'Clipe no YouTube ↗',focusVideo:'Ocultar hub',restoreHub:'Voltar ao hub',
  nowListening:'Ouvindo agora',lastTrack:'Última música',noTrack:'Nenhuma música recente',noScrobbles:'Ainda sem scrobbles recentes',previewPlay:'Ouvir prévia de 30s',previewPause:'Pausar prévia',lfLoading:'Carregando Last.fm…',lfChecking:'Verificando scrobbles recentes',lfDown:'Last.fm indisponível no momento',retrying:'Tentando de novo automaticamente',
  lfTotalLabel:'Last.fm · total de scrobbles',lfTrack7d:'Last.fm · top música / semana',lfAlbum7d:'Last.fm · top álbum / semana',lfArtist7d:'Last.fm · top artista / semana',lfTop:'Last.fm · top álbum / 6 meses',lfAlbumAll:'Last.fm · top álbum / total',lfTrackAll:'Last.fm · top música / total',lfArtist1y:'Last.fm · top artista / 1 ano',lfArtistAll:'Last.fm · top artista / total',lfLoved:'Last.fm · faixas favoritas',lovedWord:'favoritas',inProfile:'scrobbles no perfil',lastWeek:'últimos 7 dias',lastYear:'último 1 ano',allTime:'todo o perfil',
  sfTotalLabel:'stats.fm · total de streams',sfHours24h:'stats.fm · hoje (24h)',sfHours7d:'stats.fm · últimos 7 dias',sfTrack24h:'stats.fm · top música / 24h',sfTrack7d:'stats.fm · top música / semana',sfAlbum7d:'stats.fm · top álbum / semana',sfArtist7d:'stats.fm · top artista / semana',sfTop:'stats.fm · top álbum / 4 sem.',sfTrack4w:'stats.fm · top música / 4 sem.',sfArtist4w:'stats.fm · top artista / 4 sem.',sfTrack6m:'stats.fm · top música / 6 meses',sfAlbum6m:'stats.fm · top álbum / 6 meses',sfArtist6m:'stats.fm · top artista / 6 meses',sfTrackAll:'stats.fm · top música / total',sfAlbumAll:'stats.fm · top álbum / total',sfArtistAll:'stats.fm · top artista / total',sfGenre4w:'stats.fm · top gênero / 4 sem.',sfPlaylist4w:'stats.fm · top playlist / 4 sem.',
@@ -589,7 +586,7 @@ pt:{history:'Histórico recente',liveNow:'AO VIVO',listening:'Ouvindo',watching:
  ghLatest:'Atividade recente',ghProfile:'Perfil do GitHub',justNow:'agora mesmo',stacksBtn:'Stacks',devStack:'DEVELOPER STACK',stacksTitle:'STACKS & LINGUAGENS',expand:'ampliar',collapse:'recolher',stLanguages:'LANGUAGES',stPlatforms:'PLATFORMS',stData:'DATA',stTools:'TOOLS',publicRepos:'repositórios públicos analisados',
  gameJump:'Pule o troféu da Taylor!',gameStart:'Toque, clique ou aperte Espaço para começar',gameOver:'A Taylor ficou com o troféu.',gameBtn:'KANYE PULA (TOQUE / ESPAÇO)',hi:'REC',score:'PONTOS',gameFire:'DEIXA EU TERMINAR…'},
 es:{history:'Historial reciente',liveNow:'EN VIVO',listening:'Escuchando',watching:'Viendo',playing:'Jugando',open:'abrir ↗',onSimkl:'en Simkl',onYgp:'en Your Gamer Profile',onGh:'en GitHub',
- localClip:'Vídeo local',clearClip:'Quitar',focusVideo:'Ocultar hub',restoreHub:'Volver al hub',clipError:'No se pudo reproducir el vídeo.',clipWait:'Esperando la posición de la canción…',clipMatch:'Ningún vídeo local coincide.',clipBasic:'Sincronizado con la posición de la canción',clipCommunity:'Sincronizado con ivLyrics',
+ openClip:'Vídeo en YouTube ↗',focusVideo:'Ocultar hub',restoreHub:'Volver al hub',
  nowListening:'Escuchando ahora',lastTrack:'Última canción',noTrack:'Sin canciones recientes',noScrobbles:'Aún sin scrobbles recientes',previewPlay:'Escuchar avance de 30s',previewPause:'Pausar avance',lfLoading:'Cargando Last.fm…',lfChecking:'Revisando scrobbles recientes',lfDown:'Last.fm no disponible por ahora',retrying:'Reintentando automáticamente',
  lfTotalLabel:'Last.fm · total de scrobbles',lfTrack7d:'Last.fm · top canción / semana',lfAlbum7d:'Last.fm · top álbum / semana',lfArtist7d:'Last.fm · top artista / semana',lfTop:'Last.fm · top álbum / 6 meses',lfAlbumAll:'Last.fm · top álbum / total',lfTrackAll:'Last.fm · top canción / total',lfArtist1y:'Last.fm · top artista / 1 año',lfArtistAll:'Last.fm · top artista / total',lfLoved:'Last.fm · canciones favoritas',lovedWord:'favoritas',inProfile:'scrobbles en el perfil',lastWeek:'últimos 7 días',lastYear:'último año',allTime:'histórico',
  sfTotalLabel:'stats.fm · total de streams',sfHours24h:'stats.fm · hoy (24h)',sfHours7d:'stats.fm · últimos 7 días',sfTrack24h:'stats.fm · top canción / 24h',sfTrack7d:'stats.fm · top canción / semana',sfAlbum7d:'stats.fm · top álbum / semana',sfArtist7d:'stats.fm · top artista / semana',sfTop:'stats.fm · top álbum / 4 sem.',sfTrack4w:'stats.fm · top canción / 4 sem.',sfArtist4w:'stats.fm · top artista / 4 sem.',sfTrack6m:'stats.fm · top canción / 6 meses',sfAlbum6m:'stats.fm · top álbum / 6 meses',sfArtist6m:'stats.fm · top artista / 6 meses',sfTrackAll:'stats.fm · top canción / total',sfAlbumAll:'stats.fm · top álbum / total',sfArtistAll:'stats.fm · top artista / total',sfGenre4w:'stats.fm · top género / 4 sem.',sfPlaylist4w:'stats.fm · top playlist / 4 sem.',
@@ -715,7 +712,7 @@ const NP_URL='https://widget.nowplaying.site/NCHtxlyDh553sEwM';
 const NP={lastLive:0,lf:null,key:'',busy:false,off:false,mode:(Q.get('player')||'auto').toLowerCase()};
 const musicLive=()=>Date.now()-NP.lastLive<45e3;
 const npNum=k=>{const v=parseFloat(Q.get(k));return isNaN(v)?null:v};
-const clip = { files: new Map(), key: '', video: null, source: null, timing: null, failed: new Set(), timeout: null };
+const clip = { video: null, source: null, failed: new Set(), timeout: null };
 const background = document.querySelector('.bgfx');
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
 
@@ -732,33 +729,23 @@ $('restore-hub').onclick = () => focusVideo(false);
 document.addEventListener('keydown', event => {
   if (event.key === 'Escape') focusVideo(false);
 });
-$('choose-clip').onclick = () => $('clip-files').click();
-$('clip-files').onchange = event => {
-  const files = Array.from(event.target.files);
-  if (!files.length) return;
-  event.target.value = '';
-  clip.files.clear();
-  for (const file of files) {
-    const stem = file.name.replace(/\.[^.]+$/, '');
-    const id = stem.match(/\[([\w-]{11})\]$/)?.[1];
-    clip.files.set(id || stem, file);
+function updateClipLink() {
+  const track = NP.lf?.current;
+  const timing = track?.timings?.[0];
+  const link = $('open-clip');
+  const position = track && trackPosition(track);
+  if (!musicLive() || !timing || !/^[\w-]{11}$/.test(timing.id) ||
+      !Number.isFinite(track.progressMs) || !track.sampledAt || position >= track.durationMs) {
+    link.hidden = true;
+    link.removeAttribute('href');
+    return;
   }
-  clip.key = files.length === 1 ? NP.key : '';
-  clip.failed.clear();
-  renderTrack();
-  refreshLastfmPlayback();
-};
-$('clear-clip').onclick = () => {
-  clip.files.clear();
-  clip.failed.clear();
-  renderTrack();
-};
-
-function clipStatus(message) {
-  const status = $('clip-status');
-  status.hidden = !message;
-  status.textContent = message ? T(message) : '';
+  const seconds = Math.floor(clipPosition(position / 1000, timing));
+  link.href = `https://www.youtube.com/watch?v=${timing.id}&t=${seconds}s`;
+  link.hidden = false;
 }
+$('open-clip').addEventListener('click', updateClipLink);
+$('open-clip').addEventListener('contextmenu', updateClipLink);
 
 function clearCanvas(replacing = false) {
   const video = clip.video;
@@ -770,7 +757,6 @@ function clearCanvas(replacing = false) {
   $('focus-video').hidden = true;
   if (!replacing) focusVideo(false);
   video.pause();
-  if (video.src.startsWith('blob:')) URL.revokeObjectURL(video.src);
   video.removeAttribute('src');
   video.load();
   video.remove();
@@ -797,51 +783,37 @@ function syncVideo() {
   const video = clip.video;
   if (!video || !video.readyState) return;
   const track = NP.lf?.current;
-  if (document.hidden || !musicLive() || (track?.paused && video.loop)) {
+  if (document.hidden || !musicLive()) {
     video.pause();
     return;
   }
-  if (!video.loop && track) {
-    const position = trackPosition(track);
-    const target = clipPosition(position / 1000, clip.timing);
-    if (target >= video.duration || position >= track.durationMs) {
-      video.pause();
-      focusVideo(false);
-      $('focus-video').hidden = true;
-      video.classList.remove('on');
-      return;
+  if (track?.sampledAt && Number.isFinite(track.progressMs) && Number.isFinite(video.duration) && video.duration > 0) {
+    const phase = (trackPosition(track) / 1000) % video.duration;
+    const distance = Math.abs(video.currentTime - phase);
+    const seekable = video.seekable;
+    if (!video.seeking && Math.min(distance, video.duration - distance) > .4) {
+      for (let i = 0; i < seekable.length; i++) {
+        if (phase >= seekable.start(i) && phase < seekable.end(i)) {
+          video.currentTime = phase;
+          break;
+        }
+      }
     }
-    if (!video.seeking && Math.abs(target - video.currentTime) > .35) video.currentTime = target;
-    if (track.paused) {
-      video.pause();
-      return;
-    }
+  }
+  if (track?.paused) {
+    video.pause();
+    return;
   }
   if (video.paused) video.play().catch(error => {
     if (error.name !== 'AbortError' && clip.video === video) video.onerror();
   });
 }
 
-function setCanvas(url, track) {
+function setCanvas(url) {
   const enabled = !document.body.classList.contains('no-bg');
-  $('video-tools').hidden = !enabled || (!NP.key && !clip.files.size);
-  $('choose-clip').hidden = !NP.key;
-  $('clear-clip').hidden = !clip.files.size;
-  let file, timing, status;
-  if (NP.key && enabled && clip.files.size) {
-    timing = track.timings?.find(t => clip.files.has(t.id));
-    file = clip.files.get(timing?.id) || clip.files.get(`${track.artist} - ${track.title}`);
-    if (!file && clip.key === NP.key) file = clip.files.values().next().value;
-    if (!file) status = 'clipMatch';
-    else if (clip.failed.has(file)) status = 'clipError';
-    else if (!Number.isFinite(track.progressMs) || !track.sampledAt) status = 'clipWait';
-    else status = timing ? 'clipCommunity' : 'clipBasic';
-  }
-  clipStatus(status);
-  const local = status === 'clipCommunity' || status === 'clipBasic';
-  const source = local ? file : (!NP.off && url);
-  const full = enabled && (local || !reducedMotion.matches);
-  clip.timing = timing;
+  $('video-tools').hidden = !enabled || !NP.key;
+  const source = !NP.off && url;
+  const full = enabled && !reducedMotion.matches;
   if (source && source === clip.source && full === clip.video.classList.contains('bg-video')) {
     syncVideo();
     return;
@@ -852,7 +824,7 @@ function setCanvas(url, track) {
   clip.video = video;
   clip.source = source;
   video.className = full ? 'bg-video' : 'ta-canvas';
-  video.loop = !local;
+  video.loop = true;
   video.muted = true;
   video.playsInline = true;
   video.onloadedmetadata = syncVideo;
@@ -867,14 +839,12 @@ function setCanvas(url, track) {
     if (clip.video !== video) return;
     clip.failed.add(source);
     clearCanvas();
-    if (local) renderTrack();
   };
-  if (local) video.ontimeupdate = syncVideo;
   clip.timeout = setTimeout(() => {
     if (clip.video === video && !video.readyState) video.onerror();
   }, 12000);
   (full ? background : $('track-art')).append(video);
-  video.src = local ? URL.createObjectURL(file) : url;
+  video.src = source;
 }
 document.addEventListener('visibilitychange', syncVideo);
 reducedMotion.addEventListener('change', renderTrack);
@@ -988,7 +958,8 @@ function renderTrack(){
     clip.failed.clear();
     if(!key)clearNp();
   }
-  setCanvas(canvasUrl,track);
+  updateClipLink();
+  setCanvas(canvasUrl);
   if(live&&lf?.trackInfo)renderTrackInsights(lf.trackInfo);
   else{const b=$('track-insights');b.hidden=true;b.innerHTML=''}
   BG.music=live&&track?.image?track.image:null;pickBg();
@@ -1172,7 +1143,7 @@ function renderMusic(data,revision=playbackRevision){
   }else{
     $('sf-value').textContent=T('noAlbum');$('sf-meta').textContent=T('noRanking');
   }
-  if(revision===playbackRevision && !clip.files.size)renderLastfmPlayback(lf);
+  if(revision===playbackRevision)renderLastfmPlayback(lf);
 }
 async function loadMusic(){
   try{
@@ -1216,7 +1187,7 @@ async function loadMusic(){
       return;
     }
     const revision=playbackRevision;
-    const r=await fetch('/api/music',{cache:'no-store',signal:AbortSignal.timeout(30000)});
+    const r=await fetch('/api/music?sync=1',{cache:'no-store',signal:AbortSignal.timeout(30000)});
     if(!r.ok)throw new Error(T('unavailable'));
     renderMusic(await r.json(),revision);
   }catch(e){
@@ -1225,29 +1196,23 @@ async function loadMusic(){
     if(!NP.lf){$('track-title').textContent=T('lfDown');$('track-artist').textContent=T('retrying')}
   }
 }
-let playbackRequest;
+let playbackRequest=false;
 async function refreshLastfmPlayback(){
   if(CFG.demo || document.hidden)return;
-  const sync=clip.files.size>0;
-  if(playbackRequest?.sync===sync)return;
-  playbackRequest?.controller.abort();
-  const request={sync,controller:new AbortController()};
-  playbackRequest=request;
-  const timeout=setTimeout(()=>request.controller.abort(),15000);
+  if(playbackRequest)return;
+  playbackRequest=true;
   try{
-    const url='/api/music?recent=1'+(sync?'&sync=1':'');
-    const r=await fetch(url,{cache:'no-store',signal:request.controller.signal});
+    const r=await fetch('/api/music?recent=1&sync=1',{cache:'no-store',signal:AbortSignal.timeout(15000)});
     if(!r.ok)return;
     const data=await r.json();
-    if(playbackRequest===request && data.lastfm && !data.lastfm.error){
+    if(data.lastfm && !data.lastfm.error){
       playbackRevision++;
       renderLastfmPlayback(data.lastfm);
     }
   }catch{
     if(!musicLive())renderTrack();
   }finally{
-    clearTimeout(timeout);
-    if(playbackRequest===request)playbackRequest=null;
+    playbackRequest=false;
   }
 }
 
