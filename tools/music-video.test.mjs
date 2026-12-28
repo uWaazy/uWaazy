@@ -18,6 +18,30 @@ const cases = [
   ['same recording across albums', 'Test Artist - Test Song', true]
 ];
 
+test('clip startup only requests the current stream and its video metadata', async t => {
+  const { default: handler } = await import('../api/music.js?case=startup');
+  const paths = [];
+  t.mock.method(globalThis, 'fetch', async url => {
+    const path = new URL(url).pathname;
+    paths.push(path);
+    if (path.endsWith('/current')) return Response.json({ item: {
+      isPlaying: true, progressMs: 12345,
+      track: { name: 'Song', artists: [{ name: 'Artist' }], durationMs: 90000,
+        isrc: 'USABC1234567', externalIds: { spotify: ['test'] } }
+    } });
+    if (path.endsWith('/community')) return Response.json({
+      success: true, data: { videos: [{ youtubeVideoId: 'abcdefghijk', startTime: 3 }] }
+    });
+    return Response.json({});
+  });
+  const response = await handler({ method: 'GET', query: { clip: '1' } }, {
+    setHeader() {}, status(code) { assert.equal(code, 200); return this; }, json(body) { return body; }
+  });
+  assert.equal(response.lastfm.current.progressMs, 12345);
+  assert.equal(response.lastfm.current.timings[0].start, 3);
+  assert.deepEqual(paths.map(path => path.split('/').pop()).sort(), ['community', 'current', 'youtube']);
+});
+
 for (const [mode, title, accepted] of cases) {
   test(mode, async t => {
     const { default: handler } = await import('../api/music.js?case=' + encodeURIComponent(mode));

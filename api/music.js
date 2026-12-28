@@ -433,12 +433,12 @@ async function getListenBrainzAggregates() {
   }, v => Boolean(v && (v.slides?.length > 0 || v.totalScrobbles > 0)));
 }
 
-async function getStatsfmRecent() {
+async function getStatsfmRecent(clipOnly = false) {
   if (!STAT_USER) return null;
   const uEnc = encodeURIComponent(STAT_USER);
   const [cur, rec] = await Promise.all([
     currentStream(),
-    safeJson(`${STATSFM_BASE}/users/${uEnc}/streams/recent?limit=1`, 4500)
+    clipOnly ? null : safeJson(`${STATSFM_BASE}/users/${uEnc}/streams/recent?limit=1`, 4500)
   ]);
   const curTr = cur?.item?.track;
   const recItem = rec?.items?.[0];
@@ -461,6 +461,12 @@ async function getStatsfmRecent() {
     sampledAt: cur.sampledAt
   } : {};
   const current = live ? mapSf(curTr, cur?.item?.date, progExtra) : null;
+  if (clipOnly) {
+    if (!current || !current.durationMs || !current.sampledAt) return null;
+    current.spotifyId = curTr.externalIds?.spotify?.[0];
+    current.timings = await communityTimings(curTr);
+    return { live, current, lastTrack: current, provider: 'statsfm' };
+  }
   const lastTrack = mapSf(live ? curTr : recTr, live ? cur?.item?.date : recItem?.endTime, progExtra);
   if (!current && !lastTrack) return null;
   return { live, current, lastTrack, provider: 'statsfm' };
@@ -1123,6 +1129,10 @@ export default async function handler(req, res) {
   res.setHeader('Vercel-CDN-Cache-Control', 'no-store');
   const forceLb = String(req.query?.provider || '').toLowerCase() === 'listenbrainz';
   const sync = req.query?.sync === '1';
+  if (req.query?.clip === '1') {
+    const lastfm = await getStatsfmRecent(true).catch(() => null);
+    return res.status(200).json({ lastfm });
+  }
   if (req.query?.recent === '1') {
     try {
       const recent = await getLastfmRecent({ forceLb, sync });

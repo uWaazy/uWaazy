@@ -3,6 +3,37 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<link rel="preconnect" href="https://www.youtube.com">
+<link rel="preconnect" href="https://www.youtube-nocookie.com">
+<script>
+const initialClip = (() => {
+  const params = new URLSearchParams(location.search);
+  if (window.PREVIEW_DEMO || ['demo','embed','nobg'].some(key => params.has(key)) ||
+      ['lastfm','np'].includes(params.get('player')?.toLowerCase())) return null;
+  return fetch('/api/music?clip=1', {cache:'no-store',priority:'high',signal:AbortSignal.timeout(12000)})
+    .then(r => r.ok ? r.json() : null).catch(() => null);
+})();
+let ytApiPromise;
+function loadYtApi() {
+  if (window.YT?.Player) return Promise.resolve(window.YT);
+  if (ytApiPromise) return ytApiPromise;
+  ytApiPromise = new Promise((resolve, reject) => {
+    const prev = window.onYouTubeIframeAPIReady;
+    const timer = setTimeout(() => reject(new Error('yt api timeout')), 8000);
+    window.onYouTubeIframeAPIReady = () => {
+      clearTimeout(timer);
+      if (typeof prev === 'function') prev();
+      resolve(window.YT);
+    };
+    const s = document.createElement('script');
+    s.src = 'https://www.youtube.com/iframe_api';
+    s.onerror = () => { clearTimeout(timer); reject(new Error('yt api failed')); };
+    document.head.append(s);
+  }).catch(() => { ytApiPromise = null; return null; });
+  return ytApiPromise;
+}
+if (initialClip) loadYtApi();
+</script>
 <title>W ∆ G N E R . — uWaazy</title>
 <meta name="description" content="Now playing, now watching, now gaming — and a Kanye vs Taylor mini game.">
 <meta name="theme-color" content="#0b0c10">
@@ -33,7 +64,7 @@ body.no-bg .bgfx{display:none!important}
   filter:blur(52px) saturate(1.4) brightness(.62);will-change:transform,opacity;animation:bgdrift 34s ease-in-out infinite alternate}
 .bgl.on{opacity:1}
 .bg-yt-wrap{position:absolute;inset:0;overflow:hidden;opacity:0;transition:opacity .45s;pointer-events:none;background:#000}
-.bg-yt-wrap.on{opacity:1;filter:blur(var(--clip-blur,2px))}
+.bg-yt-wrap.on{opacity:1;filter:blur(var(--clip-blur,6px))}
 .bgfx:has(.bg-yt-wrap.on)::after{background:radial-gradient(ellipse at center,transparent 20%,#0004)}
 body:has(.bg-yt-wrap.on) .hub{--card:rgba(9,9,9,.43);--card2:rgba(8,8,8,.34);--line:#ffffff30;--muted:#dedede;--text:#fff;color:var(--text);text-shadow:0 1px 4px #000b;backdrop-filter:blur(5px);box-shadow:0 16px 55px #0003}
 body:has(.bg-yt-wrap.on) .hub :is(.mini,.st-pill,.tabs){background:var(--card2)}
@@ -53,8 +84,10 @@ html:has(body.video-only){overflow:hidden}
 #clip-dock{position:fixed;z-index:5;bottom:0;left:50%;width:min(620px,calc(100vw - 24px));transform:translate(-50%,100%);visibility:hidden;display:flex;align-items:center;gap:14px;padding:23px 18px max(14px,env(safe-area-inset-bottom));border:1px solid #fff3;border-bottom:none;border-radius:22px 22px 0 0;background:#09090991;backdrop-filter:blur(12px);box-shadow:0 -6px 30px #0002;color:#fff;--muted:#eee}
 .video-only #clip-dock{visibility:visible;transform:translate(-50%,0);transition:transform .34s .18s cubic-bezier(.22,.8,.22,1)}
 #clip-dock .video-tools{justify-content:center}
-#clip-dock #focus-video{position:absolute;top:0;left:50%;transform:translate(-50%,-50%);width:68px;height:32px;justify-content:center;background:#161616ef;border-color:#ffffff47;font-size:0;padding:0;gap:0}
-#clip-dock #focus-video::before{content:"";width:10px;height:10px;border-top:2px solid currentColor;border-left:2px solid currentColor;transform:translateY(3px) rotate(45deg)}
+.hub{position:relative}
+.video-tools:not([data-retry]) #focus-video{position:absolute;top:0;left:50%;transform:translate(-50%,-50%);z-index:2;width:68px;height:34px;justify-content:center;background:#161616ef;border-color:#ffffff47;font-size:0;padding:0;gap:0}
+.video-tools:not([data-retry]) #focus-video::before{content:"";width:10px;height:10px;border-top:2px solid currentColor;border-left:2px solid currentColor;transform:translateY(-3px) rotate(225deg)}
+#clip-dock .video-tools #focus-video::before{transform:translateY(3px) rotate(45deg)}
 #clip-dock .track-copy{gap:3px}
 @media(max-width:560px){#clip-dock{flex-direction:column;gap:9px;padding-inline:14px}#clip-dock .track-copy{width:100%}}
 @media(prefers-reduced-motion:reduce){body .hub,body.video-only .hub,body.video-only #clip-dock{transition:none}}
@@ -368,7 +401,7 @@ canvas{display:block;width:100%;height:auto;image-rendering:pixelated;touch-acti
     <div class="sec">
       <div class="lbl"><span data-i18n="listening">Listening</span>
         <div class="video-tools" id="video-tools" hidden>
-          <label><span data-i18n="clipBlur"></span><input type="range" id="clip-blur" min="0" max="100" value="10"><output for="clip-blur" id="clip-blur-value">10%</output></label>
+          <label><span data-i18n="clipBlur"></span><input type="range" id="clip-blur" min="0" max="100" value="30"><output for="clip-blur" id="clip-blur-value">30%</output></label>
           <button type="button" id="clip-audio" aria-pressed="false" data-i18n="audioOff"></button>
           <button type="button" id="focus-video" data-i18n="focusVideo"></button>
         </div>
@@ -734,27 +767,8 @@ const NP_URL='https://widget.nowplaying.site/NCHtxlyDh553sEwM';
 const NP={lastLive:0,lf:null,key:'',busy:false,off:false,mode:(Q.get('player')||'auto').toLowerCase()};
 const musicLive=()=>Date.now()-NP.lastLive<45e3;
 const npNum=k=>{const v=parseFloat(Q.get(k));return isNaN(v)?null:v};
-const yt = { wrap: null, player: null, ready: false, id: null, timing: null, failed: new Set(), timer: 0, apiPromise: null };
+const yt = { wrap: null, player: null, ready: false, id: null, timing: null, failed: new Set(), timer: 0 };
 const background = document.querySelector('.bgfx');
-
-function loadYtApi() {
-  if (window.YT?.Player) return Promise.resolve(window.YT);
-  if (yt.apiPromise) return yt.apiPromise;
-  yt.apiPromise = new Promise((resolve, reject) => {
-    const prev = window.onYouTubeIframeAPIReady;
-    const timer = setTimeout(() => reject(new Error('yt api timeout')), 8000);
-    window.onYouTubeIframeAPIReady = () => {
-      clearTimeout(timer);
-      if (typeof prev === 'function') prev();
-      resolve(window.YT);
-    };
-    const s = document.createElement('script');
-    s.src = 'https://www.youtube.com/iframe_api';
-    s.onerror = () => { clearTimeout(timer); reject(new Error('yt api failed')); };
-    document.head.append(s);
-  }).catch(() => { yt.apiPromise = null; return null; });
-  return yt.apiPromise;
-}
 
 function clearYt(replacing = false) {
   clearTimeout(yt.timeout);
@@ -1260,6 +1274,16 @@ function initTexts(){
   renderTrack();
 }
 let playbackRevision=0;
+function startInitialClip(){
+  if(!initialClip || CFG.demo)return;
+  initialClip.then(data=>{
+    const lf=data?.lastfm;
+    if(playbackRevision || !lf?.live || !lf.current?.timings?.length)return;
+    if(NP.lf?.current?.sampledAt>lf.current.sampledAt && NP.lf.current.spotifyId && NP.lf.current.spotifyId!==lf.current.spotifyId)return;
+    playbackRevision++;
+    renderLastfmPlayback(lf);
+  });
+}
 function renderMusic(data,revision=playbackRevision){
   const lf=data?.lastfm||{},sf=data?.statsfm||{};
   const isLb=lf.provider==='listenbrainz';
@@ -1282,8 +1306,12 @@ function renderMusic(data,revision=playbackRevision){
     $('sf-value').textContent=T('noAlbum');$('sf-meta').textContent=T('noRanking');
   }
   if(revision===playbackRevision)renderLastfmPlayback(lf);
+  else if(lf.trackInfo && lf.current && NP.lf?.current?.title===lf.current.title && NP.lf.current.artist===lf.current.artist){
+    NP.lf.trackInfo=lf.trackInfo;
+    renderTrackInsights(lf.trackInfo);
+  }
 }
-async function loadMusic(){
+async function loadMusic(initial=false){
   try{
     if(CFG.demo){
       renderMusic({
@@ -1325,7 +1353,7 @@ async function loadMusic(){
       return;
     }
     const revision=playbackRevision;
-    const r=await fetch('/api/music?sync=1',{cache:'no-store',signal:AbortSignal.timeout(30000)});
+    const r=await fetch(initial && initialClip?'/api/music':'/api/music?sync=1',{cache:'no-store',signal:AbortSignal.timeout(30000)});
     if(!r.ok)throw new Error(T('unavailable'));
     renderMusic(await r.json(),revision);
   }catch(e){
@@ -1765,7 +1793,7 @@ async function loadLive(){
 }
 
 initTexts();
-loadMusic();loadWatch();loadGames();loadLive();loadGithub();loadGithubStacks();
+startInitialClip();loadMusic(true);loadWatch();loadGames();loadLive();loadGithub();loadGithubStacks();
 setInterval(refreshLastfmPlayback,5e3);setInterval(loadMusic,15*60e3);
 setInterval(()=>{if(!document.hidden)loadWatch()},12e3);setInterval(()=>{if(!document.hidden)loadGames()},12e3);setInterval(loadGithub,10*60e3);setInterval(()=>{if(!document.hidden)loadLive()},20e3);
 document.addEventListener('visibilitychange',()=>{if(!document.hidden){refreshLastfmPlayback();loadWatch();loadGames();loadLive();renderDailyVerse()}});
