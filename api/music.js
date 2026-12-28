@@ -476,39 +476,55 @@ async function communityTimings(track) {
   const key = JSON.stringify([artist, track.name, track.durationMs]);
   return withCache('timings:' + key, 30 * 60e3, async () => {
     const cleanTitle = stripFeat(track.name);
-    let matches = [];
-    for (const qTitle of [...new Set([track.name, cleanTitle].filter(Boolean))]) {
-      const params = new URLSearchParams({ q: `artist:"${artist}" track:"${qTitle}"`, limit: 10 });
-      const results = await fetchJson('https://api.deezer.com/search?' + params, 3000);
-      matches = (results.data || []).filter(row =>
-        (sameText(row.title, track.name) || sameText(stripFeat(row.title), cleanTitle)) &&
-        sameText(row.artist?.name, artist) &&
-        Math.abs(row.duration * 1000 - track.durationMs) < 3000 &&
-        /^[A-Z]{2}[A-Z0-9]{3}\d{7}$/.test(row.isrc)
-      );
-      if (matches.length) break;
+    const nTitle = norm(cleanTitle);
+    const nArtist = norm(artist);
+    const queries = [...new Set([
+      `artist:"${artist}" track:"${track.name}"`,
+      `artist:"${artist}" track:"${cleanTitle}"`,
+      `${artist} ${cleanTitle}`
+    ].filter(Boolean))];
+    const isrcSet = new Set();
+    for (const q of queries) {
+      const params = new URLSearchParams({ q, limit: 10 });
+      const results = await safeJson('https://api.deezer.com/search?' + params, 3000);
+      const matches = (results?.data || []).filter(row => {
+        const rTitle = norm(stripFeat(row.title));
+        const rArtist = norm(row.artist?.name);
+        const titleOk = sameText(row.title, track.name) || sameText(stripFeat(row.title), cleanTitle) || (nTitle.length >= 4 && rTitle.startsWith(nTitle));
+        const artistOk = sameText(row.artist?.name, artist) || (nArtist.length >= 3 && (rArtist.includes(nArtist) || nArtist.includes(rArtist)));
+        return titleOk && artistOk && Math.abs(row.duration * 1000 - track.durationMs) < 3500 && /^[A-Z]{2}[A-Z0-9]{3}\d{7}$/.test(row.isrc);
+      });
+      for (const m of matches) isrcSet.add(m.isrc);
+      if (isrcSet.size >= 4) break;
     }
-    if (!matches.length) return [];
-    const isrc = matches[0].isrc;
-    const query = new URLSearchParams({ isrc });
+    const isrcs = [...isrcSet].slice(0, 4);
+    if (!isrcs.length) return [];
     const spotifyId = track.externalIds?.spotify?.[0];
-    if (spotifyId) query.set('trackId', spotifyId);
-    const result = await fetchJson('https://ivlis.kr/ivLyrics/openvideo/community?' + query, 3000);
-    if (!result.success || !Array.isArray(result.data?.videos)) throw new Error('Timing lookup failed');
-    const bestId = result.data.bestVideo?.youtubeVideoId;
-    const eligible = result.data.videos.filter(v =>
-      typeof v?.youtubeVideoId === 'string' && /^[\w-]{11}$/.test(v.youtubeVideoId) &&
-      Number(v.likes ?? 0) >= Number(v.dislikes ?? 0)
-    );
-    eligible.sort((a, b) => Number(b.youtubeVideoId === bestId) - Number(a.youtubeVideoId === bestId) ||
-      Number(b.score || 0) - Number(a.score || 0));
-    return eligible.slice(0, 20).map(v => ({
-        id: v.youtubeVideoId,
-        start: Math.max(0, Math.min(3600, Number(v.startTime) || 0)),
-        skips: Array.isArray(v.skipSegments) ? v.skipSegments.slice(0, 10).map(s => ({
-          start: Number(s?.start), end: Number(s?.end)
-        })).filter(s => s.start >= 0 && s.end > s.start && s.end <= 3600).sort((a,b) => a.start - b.start) : []
-      }));
+    const lookups = await Promise.all(isrcs.map(async isrc => {
+      const query = new URLSearchParams({ isrc });
+      if (spotifyId) query.set('trackId', spotifyId);
+      const result = await safeJson('https://ivlis.kr/ivLyrics/openvideo/community?' + query, 3000);
+      if (!result?.success || !Array.isArray(result.data?.videos)) return [];
+      const bestId = result.data.bestVideo?.youtubeVideoId;
+      return result.data.videos
+        .filter(v => typeof v?.youtubeVideoId === 'string' && /^[\w-]{11}$/.test(v.youtubeVideoId) && Number(v.likes ?? 0) >= Number(v.dislikes ?? 0))
+        .map(v => ({
+          id: v.youtubeVideoId,
+          start: Math.max(0, Math.min(3600, Number(v.startTime) || 0)),
+          best: v.youtubeVideoId === bestId ? 1 : 0,
+          score: Number(v.score || 0),
+          skips: Array.isArray(v.skipSegments) ? v.skipSegments.slice(0, 10).map(s => ({
+            start: Number(s?.start), end: Number(s?.end)
+          })).filter(s => s.start >= 0 && s.end > s.start && s.end <= 3600).sort((a, b) => a.start - b.start) : []
+        }));
+    }));
+    const seen = new Set();
+    const merged = lookups.flat().sort((a, b) => b.best - a.best || b.score - a.score).filter(v => {
+      if (seen.has(v.id)) return false;
+      seen.add(v.id);
+      return true;
+    });
+    return merged.slice(0, 20).map(({ id, start, skips }) => ({ id, start, skips }));
   });
 }
 
