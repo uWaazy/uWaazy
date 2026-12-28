@@ -32,24 +32,26 @@ body.no-bg .bgfx{display:none!important}
 .bgl{position:absolute;inset:-14%;background-size:cover;background-position:center;opacity:0;transition:opacity 1.8s ease;
   filter:blur(52px) saturate(1.4) brightness(.62);will-change:transform,opacity;animation:bgdrift 34s ease-in-out infinite alternate}
 .bgl.on{opacity:1}
-.bg-video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;opacity:0;transition:opacity .35s;pointer-events:none}
-.bg-video.on{opacity:.72}
 .bg-yt-wrap{position:absolute;inset:0;overflow:hidden;opacity:0;transition:opacity .45s;pointer-events:none;background:#000}
-.bg-yt-wrap.on{opacity:.72}
+.bg-yt-wrap.on{opacity:.72;filter:blur(var(--clip-blur,2px))}
 .bg-yt-wrap iframe{position:absolute;left:50%;top:50%;width:max(100vw,177.78vh);height:max(100vh,56.25vw);transform:translate(-50%,-50%);border:0;pointer-events:none}
-.video-tools{display:flex;align-items:center;flex-wrap:wrap;justify-content:flex-end;gap:6px}
-.video-tools button,.video-tools a,#restore-hub{cursor:pointer;border:1px solid var(--line);border-radius:99px;background:#10131ce6;color:var(--text);padding:6px 11px;font:inherit;font-weight:600}
-.video-tools button:hover,.video-tools a:hover,#restore-hub:hover{border-color:var(--cyan);color:var(--cyan)}
+.video-tools{display:flex;align-items:center;flex-wrap:wrap;justify-content:flex-end;gap:6px;font-size:12px;color:var(--text)}
+.video-tools button,.video-tools label{display:flex;align-items:center;gap:6px;border:1px solid var(--line);border-radius:99px;background:#10131ce6;color:inherit;padding:6px 10px;font:inherit;font-weight:600;min-height:34px}
+.video-tools button,.video-tools input{cursor:pointer}
+.video-tools button:hover,.video-tools button[aria-pressed=true]{border-color:var(--cyan);color:var(--cyan)}
+.video-tools input{width:clamp(54px,10vw,90px);accent-color:var(--cyan);margin:0}
+.video-tools output{min-width:4ch;text-align:right;font-variant-numeric:tabular-nums}
+.lbl:has(.video-tools){flex-wrap:wrap;gap:6px}
+.video-tools button[hidden]{display:none}
 .no-bg .video-tools,.video-tools[hidden]{display:none}
-#restore-hub{position:fixed;right:16px;top:max(16px,env(safe-area-inset-top));z-index:5;padding:10px 16px}
+.video-only .video-tools{position:fixed;right:12px;left:12px;top:max(12px,env(safe-area-inset-top));z-index:5}
 body.video-only{overflow:hidden}
 .video-only .hub{visibility:hidden}
 .video-only .bgfx::after{display:none}
-.video-only .bg-video.on{opacity:1;object-fit:contain;background:#000}
 .video-only .bg-yt-wrap.on{opacity:1}
 .video-only .bg-yt-wrap iframe{width:100vw;height:100vh}
-.bgfx:has(.bg-video.on) .bgl,.bgfx:has(.bg-yt-wrap.on) .bgl{animation-play-state:paused}
-@media(prefers-reduced-motion:reduce){.bg-video,.bg-yt-wrap{transition:none}}
+.bgfx:has(.bg-yt-wrap.on) .bgl{animation-play-state:paused}
+@media(prefers-reduced-motion:reduce){.bg-yt-wrap{transition:none}}
 #bg2{animation-duration:41s;animation-direction:alternate-reverse}
 @keyframes bgdrift{0%{transform:scale(1.08) translate3d(-3%,-2%,0) rotate(0deg)}50%{transform:scale(1.22) translate3d(3%,2%,0) rotate(2.5deg)}100%{transform:scale(1.12) translate3d(-1%,3%,0) rotate(-2deg)}}
 .mono{font-family:'JetBrains Mono',ui-monospace,monospace}
@@ -80,9 +82,6 @@ a{color:inherit;text-decoration:none}
 .track-view{height:100%;display:flex;align-items:center;gap:20px;padding:10px 14px 6px 18px;min-width:0;background:var(--player-bg)}
 .track-art{position:relative;overflow:hidden;width:114px;height:114px;flex:none;border-radius:20px;background:var(--card2);box-shadow:0 12px 34px rgba(0,0,0,.5);isolation:isolate;transform:translateZ(0)}
 .ta-cover{transition:opacity .4s;position:absolute;inset:0;background:center/cover no-repeat;display:grid;place-items:center;font-size:34px;color:#4a5170}
-.track-art.has-canvas .ta-cover{opacity:0}
-.ta-canvas{position:absolute;inset:-1px;width:calc(100% + 2px);height:calc(100% + 2px);object-fit:cover;transform:scale(1.02);opacity:0;transition:opacity .45s ease;pointer-events:none;z-index:1}
-.ta-canvas.on{opacity:1}
 .ta-preview{position:absolute;right:6px;bottom:6px;z-index:3;width:26px;height:26px;border-radius:50%;border:1px solid rgba(255,255,255,.22);background:rgba(12,14,20,.78);color:#fff;font-size:10px;display:grid;place-items:center;cursor:pointer;backdrop-filter:blur(6px);transition:transform .15s,background .2s,border-color .2s}
 .ta-preview:hover{transform:scale(1.08);background:rgba(139,92,246,.85);border-color:rgba(255,255,255,.45)}
 .ta-preview.playing{background:var(--live);color:#091014;border-color:var(--live)}
@@ -98,7 +97,7 @@ a{color:inherit;text-decoration:none}
 .lang-sw button.on{background:#171a23;color:var(--cyan);border-color:rgba(34,211,238,.45)}
 .ta-np{position:absolute;left:var(--np-ax,-3px);top:var(--np-ay,-3px);width:var(--np-w,540px);height:var(--np-h,140px);border:0;background:transparent;color-scheme:dark;
   transform:scale(var(--np-s,.88));transform-origin:0 0;pointer-events:none;opacity:0;transition:opacity .5s}
-.track-view:not(.live) .ta-np,.track-view:not(.live) .ta-canvas{opacity:0!important}
+.track-view:not(.live) .ta-np{opacity:0!important}
 .track-view.live .ta-cover{inset:0;border-radius:inherit}
 .track-copy{min-width:0;flex:1;display:flex;flex-direction:column;gap:6px}
 .track-state{display:inline-flex;align-items:center;gap:8px;font-size:10.5px;letter-spacing:.12em;font-weight:700;color:var(--muted);text-transform:uppercase}
@@ -316,7 +315,6 @@ canvas{display:block;width:100%;height:auto;image-rendering:pixelated;touch-acti
 </head>
 <body>
 <div class="bgfx" aria-hidden="true"><div class="bgl" id="bg1"></div><div class="bgl" id="bg2"></div></div>
-<button type="button" id="restore-hub" data-i18n="restoreHub" hidden></button>
 <main class="hub">
   <header class="head">
     <div class="who">
@@ -352,10 +350,9 @@ canvas{display:block;width:100%;height:auto;image-rendering:pixelated;touch-acti
     <div class="sec">
       <div class="lbl"><span data-i18n="listening">Listening</span>
         <div class="video-tools" id="video-tools" hidden>
-          <input type="file" id="clip-file" accept="video/*" hidden>
-          <button type="button" id="local-clip" hidden></button>
-          <a id="open-clip" target="_blank" rel="noopener noreferrer" data-i18n="openClip" hidden></a>
-          <button type="button" id="focus-video" data-i18n="focusVideo" hidden></button>
+          <label><span data-i18n="clipBlur"></span><input type="range" id="clip-blur" min="0" max="100" value="10"><output for="clip-blur" id="clip-blur-value">10%</output></label>
+          <button type="button" id="clip-audio" aria-pressed="false" data-i18n="audioOff"></button>
+          <button type="button" id="focus-video" data-i18n="focusVideo"></button>
         </div>
       </div>
       <div class="player">
@@ -567,7 +564,7 @@ const $=id=>document.getElementById(id);
 
 const I18N={
 en:{history:'Recent history',liveNow:'LIVE',listening:'Listening',watching:'Watching',playing:'Playing',open:'open ↗',onSimkl:'on Simkl',onYgp:'on Your Gamer Profile',onGh:'on GitHub',
- openClip:'YouTube ↗',focusVideo:'Hide hub',restoreHub:'Back to hub',localClip:'Local video',removeClip:'Remove video',
+ focusVideo:'Full screen',restoreHub:'Back to hub',clipBlur:'Blur',audioOff:'Sound off',audioOn:'Sound on',
  nowListening:'Listening now',lastTrack:'Last track',noTrack:'No recent track',noScrobbles:'No recent scrobbles yet',previewPlay:'Play 30s preview',previewPause:'Pause preview',lfLoading:'Loading Last.fm…',lfChecking:'Checking recent scrobbles',lfDown:'Last.fm temporarily unavailable',retrying:'Retrying automatically',
  lfTotalLabel:'Last.fm · total scrobbles',lfTrack7d:'Last.fm · top track / week',lfAlbum7d:'Last.fm · top album / week',lfArtist7d:'Last.fm · top artist / week',lfTop:'Last.fm · top album / 6 mos',lfAlbumAll:'Last.fm · top album / total',lfTrackAll:'Last.fm · top track / total',lfArtist1y:'Last.fm · top artist / 1 year',lfArtistAll:'Last.fm · top artist / total',lfLoved:'Last.fm · loved tracks',lovedWord:'loved tracks',inProfile:'scrobbles in profile',lastWeek:'last 7 days',lastYear:'last 12 months',allTime:'all time',
  sfTotalLabel:'stats.fm · total streams',sfHours24h:'stats.fm · today (24h)',sfHours7d:'stats.fm · last 7 days',sfTrack24h:'stats.fm · top track / 24h',sfTrack7d:'stats.fm · top track / week',sfAlbum7d:'stats.fm · top album / week',sfArtist7d:'stats.fm · top artist / week',sfTop:'stats.fm · top album / 4 wks',sfTrack4w:'stats.fm · top track / 4 wks',sfArtist4w:'stats.fm · top artist / 4 wks',sfTrack6m:'stats.fm · top track / 6 mos',sfAlbum6m:'stats.fm · top album / 6 mos',sfArtist6m:'stats.fm · top artist / 6 mos',sfTrackAll:'stats.fm · top track / total',sfAlbumAll:'stats.fm · top album / total',sfArtistAll:'stats.fm · top artist / total',sfGenre4w:'stats.fm · top genre / 4 wks',sfPlaylist4w:'stats.fm · top playlist / 4 wks',
@@ -580,7 +577,7 @@ en:{history:'Recent history',liveNow:'LIVE',listening:'Listening',watching:'Watc
  ghLatest:'Latest activity',ghProfile:'GitHub profile',justNow:'just now',stacksBtn:'Stacks',devStack:'DEVELOPER STACK',stacksTitle:'STACKS & LANGUAGES',expand:'expand',collapse:'collapse',stLanguages:'LANGUAGES',stPlatforms:'PLATFORMS',stData:'DATA',stTools:'TOOLS',publicRepos:'public repositories analyzed',
  gameJump:"Jump over Taylor's trophy!",gameStart:'Tap, click or press Space to start',gameOver:'Taylor had the trophy.',gameBtn:'KANYE JUMP (TAP / SPACE)',hi:'HI',score:'SCORE',gameFire:'IMMA LET YOU FINISH…'},
 pt:{history:'Histórico recente',liveNow:'AO VIVO',listening:'Ouvindo',watching:'Assistindo',playing:'Jogando',open:'abrir ↗',onSimkl:'no Simkl',onYgp:'no Your Gamer Profile',onGh:'no GitHub',
- openClip:'Clipe no YouTube ↗',focusVideo:'Ocultar hub',restoreHub:'Voltar ao hub',localClip:'Vídeo local',removeClip:'Remover vídeo',
+ focusVideo:'Tela cheia',restoreHub:'Voltar ao HUB',clipBlur:'Desfoque',audioOff:'Sem som',audioOn:'Com som',
  nowListening:'Ouvindo agora',lastTrack:'Última música',noTrack:'Nenhuma música recente',noScrobbles:'Ainda sem scrobbles recentes',previewPlay:'Ouvir prévia de 30s',previewPause:'Pausar prévia',lfLoading:'Carregando Last.fm…',lfChecking:'Verificando scrobbles recentes',lfDown:'Last.fm indisponível no momento',retrying:'Tentando de novo automaticamente',
  lfTotalLabel:'Last.fm · total de scrobbles',lfTrack7d:'Last.fm · top música / semana',lfAlbum7d:'Last.fm · top álbum / semana',lfArtist7d:'Last.fm · top artista / semana',lfTop:'Last.fm · top álbum / 6 meses',lfAlbumAll:'Last.fm · top álbum / total',lfTrackAll:'Last.fm · top música / total',lfArtist1y:'Last.fm · top artista / 1 ano',lfArtistAll:'Last.fm · top artista / total',lfLoved:'Last.fm · faixas favoritas',lovedWord:'favoritas',inProfile:'scrobbles no perfil',lastWeek:'últimos 7 dias',lastYear:'último 1 ano',allTime:'todo o perfil',
  sfTotalLabel:'stats.fm · total de streams',sfHours24h:'stats.fm · hoje (24h)',sfHours7d:'stats.fm · últimos 7 dias',sfTrack24h:'stats.fm · top música / 24h',sfTrack7d:'stats.fm · top música / semana',sfAlbum7d:'stats.fm · top álbum / semana',sfArtist7d:'stats.fm · top artista / semana',sfTop:'stats.fm · top álbum / 4 sem.',sfTrack4w:'stats.fm · top música / 4 sem.',sfArtist4w:'stats.fm · top artista / 4 sem.',sfTrack6m:'stats.fm · top música / 6 meses',sfAlbum6m:'stats.fm · top álbum / 6 meses',sfArtist6m:'stats.fm · top artista / 6 meses',sfTrackAll:'stats.fm · top música / total',sfAlbumAll:'stats.fm · top álbum / total',sfArtistAll:'stats.fm · top artista / total',sfGenre4w:'stats.fm · top gênero / 4 sem.',sfPlaylist4w:'stats.fm · top playlist / 4 sem.',
@@ -593,7 +590,7 @@ pt:{history:'Histórico recente',liveNow:'AO VIVO',listening:'Ouvindo',watching:
  ghLatest:'Atividade recente',ghProfile:'Perfil do GitHub',justNow:'agora mesmo',stacksBtn:'Stacks',devStack:'DEVELOPER STACK',stacksTitle:'STACKS & LINGUAGENS',expand:'ampliar',collapse:'recolher',stLanguages:'LANGUAGES',stPlatforms:'PLATFORMS',stData:'DATA',stTools:'TOOLS',publicRepos:'repositórios públicos analisados',
  gameJump:'Pule o troféu da Taylor!',gameStart:'Toque, clique ou aperte Espaço para começar',gameOver:'A Taylor ficou com o troféu.',gameBtn:'KANYE PULA (TOQUE / ESPAÇO)',hi:'REC',score:'PONTOS',gameFire:'DEIXA EU TERMINAR…'},
 es:{history:'Historial reciente',liveNow:'EN VIVO',listening:'Escuchando',watching:'Viendo',playing:'Jugando',open:'abrir ↗',onSimkl:'en Simkl',onYgp:'en Your Gamer Profile',onGh:'en GitHub',
- openClip:'Vídeo en YouTube ↗',focusVideo:'Ocultar hub',restoreHub:'Volver al hub',localClip:'Vídeo local',removeClip:'Quitar vídeo',
+ focusVideo:'Pantalla completa',restoreHub:'Volver al hub',clipBlur:'Desenfoque',audioOff:'Sin sonido',audioOn:'Con sonido',
  nowListening:'Escuchando ahora',lastTrack:'Última canción',noTrack:'Sin canciones recientes',noScrobbles:'Aún sin scrobbles recientes',previewPlay:'Escuchar avance de 30s',previewPause:'Pausar avance',lfLoading:'Cargando Last.fm…',lfChecking:'Revisando scrobbles recientes',lfDown:'Last.fm no disponible por ahora',retrying:'Reintentando automáticamente',
  lfTotalLabel:'Last.fm · total de scrobbles',lfTrack7d:'Last.fm · top canción / semana',lfAlbum7d:'Last.fm · top álbum / semana',lfArtist7d:'Last.fm · top artista / semana',lfTop:'Last.fm · top álbum / 6 meses',lfAlbumAll:'Last.fm · top álbum / total',lfTrackAll:'Last.fm · top canción / total',lfArtist1y:'Last.fm · top artista / 1 año',lfArtistAll:'Last.fm · top artista / total',lfLoved:'Last.fm · canciones favoritas',lovedWord:'favoritas',inProfile:'scrobbles en el perfil',lastWeek:'últimos 7 días',lastYear:'último año',allTime:'histórico',
  sfTotalLabel:'stats.fm · total de streams',sfHours24h:'stats.fm · hoy (24h)',sfHours7d:'stats.fm · últimos 7 días',sfTrack24h:'stats.fm · top canción / 24h',sfTrack7d:'stats.fm · top canción / semana',sfAlbum7d:'stats.fm · top álbum / semana',sfArtist7d:'stats.fm · top artista / semana',sfTop:'stats.fm · top álbum / 4 sem.',sfTrack4w:'stats.fm · top canción / 4 sem.',sfArtist4w:'stats.fm · top artista / 4 sem.',sfTrack6m:'stats.fm · top canción / 6 meses',sfAlbum6m:'stats.fm · top álbum / 6 meses',sfArtist6m:'stats.fm · top artista / 6 meses',sfTrackAll:'stats.fm · top canción / total',sfAlbumAll:'stats.fm · top álbum / total',sfArtistAll:'stats.fm · top artista / total',sfGenre4w:'stats.fm · top género / 4 sem.',sfPlaylist4w:'stats.fm · top playlist / 4 sem.',
@@ -719,7 +716,6 @@ const NP_URL='https://widget.nowplaying.site/NCHtxlyDh553sEwM';
 const NP={lastLive:0,lf:null,key:'',busy:false,off:false,mode:(Q.get('player')||'auto').toLowerCase()};
 const musicLive=()=>Date.now()-NP.lastLive<45e3;
 const npNum=k=>{const v=parseFloat(Q.get(k));return isNaN(v)?null:v};
-const clip = { video: null, source: null, failed: new Set(), timeout: null, local: null, timer: 0 };
 const yt = { wrap: null, player: null, ready: false, id: null, timing: null, failed: new Set(), timer: 0, apiPromise: null };
 const background = document.querySelector('.bgfx');
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
@@ -751,8 +747,9 @@ function clearYt(replacing = false) {
   yt.ready = false; yt.id = null; yt.timing = null;
   if (yt.player) { try { yt.player.destroy(); } catch {} yt.player = null; }
   wrap?.remove();
-  if (!replacing && !clip.video) {
-    $('focus-video').hidden = true;
+  setClipAudio(false);
+  if (!replacing) {
+    $('video-tools').hidden = true;
     focusVideo(false);
   }
 }
@@ -761,23 +758,23 @@ function syncYt() {
   const player = yt.player;
   if (!player || !yt.ready || !yt.timing) return;
   const track = NP.lf?.current;
-  if (document.hidden || !musicLive() || !track?.sampledAt || !Number.isFinite(track.progressMs)) {
+  if (!musicLive() || !track?.sampledAt || !Number.isFinite(track.progressMs)) return clearYt();
+  if (document.hidden) {
     try { player.pauseVideo(); } catch {}
     return;
   }
   const musicSec = trackPosition(track) / 1000;
   const target = clipPosition(musicSec, yt.timing);
-  if (track.durationMs && musicSec >= track.durationMs / 1000) {
-    try { player.pauseVideo(); } catch {}
+  if (track.paused || (track.durationMs && musicSec >= track.durationMs / 1000)) {
+    clearYt();
     return;
   }
   try {
     const cur = Number(player.getCurrentTime()) || 0;
-    if (Math.abs(cur - target) > .8 && player.getPlayerState() !== 3) {
+    if (Math.abs(cur - target) > .45 && player.getPlayerState() !== 3) {
       player.seekTo(target, true);
     }
-    if (track.paused) player.pauseVideo();
-    else if (player.getPlayerState() !== 1 && player.getPlayerState() !== 3) player.playVideo();
+    if (player.getPlayerState() !== 1 && player.getPlayerState() !== 3) player.playVideo();
   } catch {}
 }
 
@@ -788,7 +785,6 @@ function setYtClip(timing) {
     syncYt();
     return true;
   }
-  clearCanvas(true);
   clearYt(true);
   yt.id = timing.id;
   yt.timing = timing;
@@ -840,14 +836,15 @@ function setYtClip(timing) {
           try { e.target.mute(); } catch {}
           syncYt();
           clearInterval(yt.timer);
-          yt.timer = setInterval(syncYt, 400);
+          yt.timer = setInterval(syncYt, 250);
         },
         onStateChange: e => {
           if (yt.wrap !== wrap) return;
+          if (e.data === 0) return fail();
           if (e.data === 1) {
             clearTimeout(yt.timeout);
             yt.wrap.classList.add('on');
-            $('focus-video').hidden = false;
+            $('video-tools').hidden = false;
           }
         },
         onError: fail,
@@ -858,77 +855,41 @@ function setYtClip(timing) {
   return true;
 }
 
+const videoTools = $('video-tools');
+const toolsHome = videoTools.parentElement;
+function setClipAudio(enabled) {
+  const button = $('clip-audio');
+  if (enabled && !yt.ready) return;
+  try {
+    if (enabled) yt.player.unMute();
+    else yt.player?.mute();
+  } catch { enabled = false; }
+  button.setAttribute('aria-pressed', String(enabled));
+  button.textContent = T(enabled ? 'audioOn' : 'audioOff');
+}
+$('clip-audio').onclick = () => setClipAudio($('clip-audio').getAttribute('aria-pressed') !== 'true');
+$('clip-blur').oninput = event => {
+  const value = event.target.valueAsNumber;
+  background.style.setProperty('--clip-blur', value / 5 + 'px');
+  $('clip-blur-value').value = value + '%';
+};
 function focusVideo(active) {
   if (document.body.classList.contains('video-only') === active) return;
+  (active ? document.body : toolsHome).append(videoTools);
   document.body.classList.toggle('video-only', active);
   document.querySelector('.hub').inert = active;
-  $('restore-hub').hidden = !active;
-  const target = active ? 'restore-hub' : 'focus-video';
-  $(target).focus({ preventScroll: true });
+  $('focus-video').textContent = T(active ? 'restoreHub' : 'focusVideo');
+  $('focus-video').focus({ preventScroll: true });
+  if (active) document.documentElement.requestFullscreen?.().catch(() => {});
+  else if (document.fullscreenElement === document.documentElement) document.exitFullscreen().catch(() => {});
 }
-$('focus-video').onclick = () => focusVideo(true);
-$('restore-hub').onclick = () => focusVideo(false);
+$('focus-video').onclick = () => focusVideo(!document.body.classList.contains('video-only'));
+document.addEventListener('fullscreenchange', () => {
+  if (!document.fullscreenElement) focusVideo(false);
+});
 document.addEventListener('keydown', event => {
   if (event.key === 'Escape') focusVideo(false);
 });
-function updateClipLink() {
-  const track = NP.lf?.current;
-  const timing = yt.timing || track?.timings?.[0];
-  const link = $('open-clip');
-  const position = track && trackPosition(track);
-  if (!musicLive() || !timing || !/^[\w-]{11}$/.test(timing.id) ||
-      !Number.isFinite(track.progressMs) || !track.sampledAt || position >= track.durationMs) {
-    link.hidden = true;
-    link.removeAttribute('href');
-    return;
-  }
-  const seconds = Math.floor(clipPosition(position / 1000, timing));
-  link.href = `https://www.youtube.com/watch?v=${timing.id}&t=${seconds}s`;
-  link.hidden = false;
-}
-$('open-clip').addEventListener('click', updateClipLink);
-$('open-clip').addEventListener('contextmenu', updateClipLink);
-
-function releaseLocalClip() {
-  if (!clip.local) return;
-  URL.revokeObjectURL(clip.local);
-  clip.local = null;
-}
-$('local-clip').onclick = () => {
-  if (clip.local) {
-    releaseLocalClip();
-    renderTrack();
-    return;
-  }
-  $('clip-file').dataset.track = NP.key;
-  $('clip-file').click();
-};
-$('clip-file').onchange = event => {
-  const input = event.target;
-  const file = input.files[0];
-  input.value = '';
-  if (!file || !NP.key || input.dataset.track !== NP.key) return;
-  releaseLocalClip();
-  clip.local = URL.createObjectURL(file);
-  renderTrack();
-};
-
-function clearCanvas(replacing = false) {
-  clearInterval(clip.timer);
-  const video = clip.video;
-  if (!video) return;
-  clip.video = null;
-  clip.source = null;
-  clearTimeout(clip.timeout);
-  $('track-art').classList.remove('has-canvas');
-  $('focus-video').hidden = true;
-  if (!replacing) focusVideo(false);
-  video.pause();
-  video.removeAttribute('src');
-  video.load();
-  video.remove();
-}
-
 function trackPosition(track) {
   const elapsed = track.paused || !track.sampledAt ? 0 : Date.now() - track.sampledAt;
   return Math.max(0, (Number(track.progressMs) || 0) + elapsed);
@@ -946,93 +907,9 @@ function clipPosition(seconds, timing) {
   return position;
 }
 
-function syncVideo() {
-  const video = clip.video;
-  if (!video || !video.readyState) return;
-  const track = NP.lf?.current;
-  if (document.hidden || !musicLive()) {
-    video.pause();
-    return;
-  }
-  if (track?.sampledAt && Number.isFinite(track.progressMs) && Number.isFinite(video.duration) && video.duration > 0) {
-    const seconds = trackPosition(track) / 1000;
-    const local = clip.source === clip.local;
-    const phase = local ? clipPosition(seconds, track.timings?.[0]) : seconds % video.duration;
-    if (local && (phase >= video.duration || seconds * 1000 >= track.durationMs)) {
-      video.pause();
-      return;
-    }
-    const distance = Math.abs(video.currentTime - phase);
-    const seekable = video.seekable;
-    if (!video.seeking && (local ? distance : Math.min(distance, video.duration - distance)) > .4) {
-      for (let i = 0; i < seekable.length; i++) {
-        if (phase >= seekable.start(i) && phase < seekable.end(i)) {
-          video.currentTime = phase;
-          break;
-        }
-      }
-    }
-  }
-  if (track?.paused) {
-    video.pause();
-    return;
-  }
-  if (video.paused) video.play().catch(error => {
-    if (error.name !== 'AbortError' && clip.video === video) video.onerror();
-  });
-}
-
-function setCanvas(url) {
-  const enabled = !document.body.classList.contains('no-bg');
-  $('video-tools').hidden = !enabled || !NP.key;
-  const source = !NP.off && url;
-  const full = enabled && (!reducedMotion.matches || Boolean(clip.local));
-  if (source && clip.video && source === clip.source && full === clip.video.classList.contains('bg-video')) {
-    syncVideo();
-    return;
-  }
-  if (!source || clip.failed.has(source)) {
-    clearCanvas();
-    focusVideo(false);
-    return;
-  }
-  clearYt(true);
-  clearCanvas(full);
-  const video = document.createElement('video');
-  clip.video = video;
-  clip.source = source;
-  video.className = full ? 'bg-video' : 'ta-canvas';
-  video.loop = source !== clip.local;
-  if (!video.loop) clip.timer = setInterval(syncVideo, 250);
-  video.muted = true;
-  video.playsInline = true;
-  video.onloadedmetadata = syncVideo;
-  video.onplaying = () => {
-    if (clip.video !== video) return;
-    clearTimeout(clip.timeout);
-    video.classList.add('on');
-    if (full) $('focus-video').hidden = false;
-    else $('track-art').classList.add('has-canvas');
-  };
-  video.onerror = () => {
-    if (clip.video !== video) return;
-    clip.failed.add(source);
-    if (source === clip.local) {
-      releaseLocalClip();
-      renderTrack();
-      return;
-    }
-    clearCanvas();
-  };
-  clip.timeout = setTimeout(() => {
-    if (clip.video === video && !video.readyState) video.onerror();
-  }, 12000);
-  (full ? background : $('track-art')).append(video);
-  video.src = source;
-}
-document.addEventListener('visibilitychange', () => { syncVideo(); syncYt(); });
+document.addEventListener('visibilitychange', syncYt);
 reducedMotion.addEventListener('change', renderTrack);
-function clearNp(){document.querySelectorAll('#track-art .ta-np').forEach(o=>o.remove());clearCanvas();clearYt();NP.busy=false}
+function clearNp(){document.querySelectorAll('#track-art .ta-np').forEach(o=>o.remove());clearYt();NP.busy=false}
 (function(){
   if(NP.mode==='lastfm'){NP.off=true;return}
   if(NP.mode==='np'){NP.off=true;const e=document.createElement('iframe');e.src=NP_URL;e.title='NowPlaying.site';e.setAttribute('scrolling','no');$('pf').classList.add('embed');$('pf').append(e);return}
@@ -1131,32 +1008,24 @@ function renderTrack(){
   $('track-artist').textContent=lf?(track?.artist||T('noScrobbles')):T('lfChecking');
   const cov=$('ta-cover'),coverSrc=track?.image||'';
   if(cov.dataset.src!==coverSrc){cov.dataset.src=coverSrc;cov.style.backgroundImage='';cov.textContent='♪';bg(cov,coverSrc)}
-  const prevUrl=track?.previewUrl||lf?.trackInfo?.previewUrl||'';
+  const prevUrl=live?'':(track?.previewUrl||lf?.trackInfo?.previewUrl||'');
   if(prevUrl!==mPrevUrl){if(!mAudio.paused)mAudio.pause();mPrevUrl=prevUrl}
   const prevBtn=$('m-prev');if(prevBtn){prevBtn.hidden=!prevUrl;syncPreviewBtn()}
   renderTrackProgress(live,track);
-  const key=live&&track?`${track.title}|${track.artist}`:'';
-  const canvasUrl=live?(track?.canvasUrl||lf?.trackInfo?.canvasUrl||''):'';
+  const key=live&&track?(track.spotifyId||`${track.title}|${track.artist}`):'';
   if(key!==NP.key){
-    releaseLocalClip();
     NP.key=key;
-    clip.failed.clear();
     yt.failed.clear();
     if(!key)clearNp();
   }
   const enabled=!document.body.classList.contains('no-bg');
-  $('local-clip').hidden=!live||NP.off||!enabled;
-  $('local-clip').textContent=T(clip.local?'removeClip':'localClip');
   const full=enabled&&!reducedMotion.matches&&!NP.off;
   const ytTiming=full&&live&&Array.isArray(track?.timings)?track.timings.find(t=>t&&/^[\w-]{11}$/.test(t.id)&&!yt.failed.has(t.id)):null;
-  if(ytTiming && !clip.local && track.sampledAt && Number.isFinite(track.progressMs)){
-    $('video-tools').hidden=!enabled||!NP.key;
+  if(ytTiming && track.sampledAt && Number.isFinite(track.progressMs) && !track.paused && trackPosition(track)<track.durationMs){
     setYtClip(ytTiming);
   }else{
-    clearYt(Boolean(clip.local || (full && canvasUrl && !clip.failed.has(canvasUrl))));
-    setCanvas(clip.local || canvasUrl);
+    clearYt();
   }
-  updateClipLink();
   if(live&&lf?.trackInfo)renderTrackInsights(lf.trackInfo);
   else{const b=$('track-insights');b.hidden=true;b.innerHTML=''}
   BG.music=live&&track?.image?track.image:null;pickBg();
@@ -1165,9 +1034,12 @@ function renderLastfmPlayback(lf){
   if(lf?.error)return;
   NP.lastLive=lf?.live?Date.now():0;
   const previous=NP.lf?.current;
-  if(previous && lf.current && previous.title===lf.current.title && previous.artist===lf.current.artist){
+  if(previous && lf.current && previous.title===lf.current.title && previous.artist===lf.current.artist &&
+      (!previous.spotifyId || !lf.current.spotifyId || previous.spotifyId===lf.current.spotifyId)){
     if(!lf.trackInfo)lf.trackInfo=NP.lf.trackInfo;
-    if(!lf.current.timings?.length && previous.timings?.length)lf.current.timings=previous.timings;
+    if(!lf.current.paused && !previous.paused && previous.sampledAt && previous.progressMs===lf.current.progressMs &&
+       Date.now()-previous.sampledAt<15000)lf.current.sampledAt=previous.sampledAt;
+    if(lf.current.timings==null && previous.timings?.length && previous.spotifyId===lf.current.spotifyId && Date.now()-previous.sampledAt<15000)lf.current.timings=previous.timings;
     if(!lf.current.sampledAt && previous.sampledAt && Date.now()-previous.sampledAt<30000){
       for(const field of ['progressMs','sampledAt','durationMs','paused'])lf.current[field]=previous[field];
     }
@@ -1828,7 +1700,7 @@ async function loadLive(){
 
 initTexts();
 loadMusic();loadWatch();loadGames();loadLive();loadGithub();loadGithubStacks();
-setInterval(refreshLastfmPlayback,10e3);setInterval(loadMusic,15*60e3);
+setInterval(refreshLastfmPlayback,5e3);setInterval(loadMusic,15*60e3);
 setInterval(()=>{if(!document.hidden)loadWatch()},12e3);setInterval(()=>{if(!document.hidden)loadGames()},12e3);setInterval(loadGithub,10*60e3);setInterval(()=>{if(!document.hidden)loadLive()},20e3);
 document.addEventListener('visibilitychange',()=>{if(!document.hidden){refreshLastfmPlayback();loadWatch();loadGames();loadLive();renderDailyVerse()}});
 

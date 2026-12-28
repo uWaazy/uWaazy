@@ -1,4 +1,15 @@
 ﻿# HANDOFF — HUB e ivLyrics
+## Atualização de 2026-12-28 — White Iverson
+
+> Apenas opções que vai ter é de a pessoa ver a tela encher o clipe que tá tocando no fundo do hub, opção de que se ele quiser colocar o áudio da música ou não, que tá tocando o videoclipe, mas sempre vem padrão desativado, ou aumentar e diminuir o blur. Provavelmente ele vai vir com 10% de blur ativado e sempre tá sincronizado com o tempo da música que eu tô ouvindo no hub, lá que tá mostrando em tempo real da música que eu tô ouvindo lá no hub, com o tempo real do clipe aqui, entendeu? Sempre sincronizado.
+
+- O handler local retornou HTTP 200 para White Iverson, Post Malone, ISRC USUM71511528. O ivLyrics indicou início em 28,48 s sem cortes. O oEmbed confirmou título e canal. A outra rota marcou o resultado como decoy e foi descartada.
+- api/music.js filtra metadados em matchesMusicVideo. index.html usa trackPosition e clipPosition, consulta a posição a cada 5 s e compara o player a cada 250 ms.
+- Tela cheia/voltar, áudio inicialmente desligado e desfoque inicial de 10% (2 px). Sem seleção local ou Canvas de fundo. Sem candidato válido, volta o fundo normal.
+- node --test tools/music-video.test.mjs passou nos 11 casos. node node_modules/hub-controls.cjs passou no Chromium com player simulado. git diff --check passou. Todos com exit code 0. Sem publicação.
+- Falta conferir reprodução remota e latência no navegador de destino. Com a faixa aos 30 s no HUB, a posição esperada é 58,48 s no clipe.
+
+## Histórico anterior
 2026-12-28 19:51 — sessão local
 
 ## Pedido
