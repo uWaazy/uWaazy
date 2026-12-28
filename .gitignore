@@ -13,4 +13,5 @@ __pycache__/
 tools/.lb-import-checkpoint.json
 comandos.txt
 AGENTS.local.md
+HANDOFF.md
 /.github/copilot-instructions.md
