@@ -12,3 +12,5 @@ __pycache__/
 *.zip
 tools/.lb-import-checkpoint.json
 comandos.txt
+AGENTS.local.md
+/.github/copilot-instructions.md

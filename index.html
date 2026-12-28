@@ -32,6 +32,19 @@ body.no-bg .bgfx{display:none!important}
 .bgl{position:absolute;inset:-14%;background-size:cover;background-position:center;opacity:0;transition:opacity 1.8s ease;
   filter:blur(52px) saturate(1.4) brightness(.62);will-change:transform,opacity;animation:bgdrift 34s ease-in-out infinite alternate}
 .bgl.on{opacity:1}
+.bg-video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;opacity:0;transition:opacity .35s;pointer-events:none}
+.bg-video.on{opacity:.72}
+.video-tools{display:flex;align-items:center;flex-wrap:wrap;justify-content:flex-end;gap:6px}
+.video-tools button,#restore-hub{cursor:pointer;border:1px solid var(--line);border-radius:99px;background:#10131ce6;color:var(--text);padding:6px 11px;font:inherit;font-weight:600}
+.video-tools button:hover,#restore-hub:hover{border-color:var(--cyan);color:var(--cyan)}
+.no-bg .video-tools,.video-tools[hidden]{display:none}
+#restore-hub{position:fixed;right:16px;top:max(16px,env(safe-area-inset-top));z-index:5;padding:10px 16px}
+body.video-only{overflow:hidden}
+.video-only .hub{visibility:hidden}
+.video-only .bgfx::after{display:none}
+.video-only .bg-video.on{opacity:1;object-fit:contain;background:#000}
+.bgfx:has(.bg-video.on) .bgl{animation-play-state:paused}
+@media(prefers-reduced-motion:reduce){.bg-video{transition:none}}
 #bg2{animation-duration:41s;animation-direction:alternate-reverse}
 @keyframes bgdrift{0%{transform:scale(1.08) translate3d(-3%,-2%,0) rotate(0deg)}50%{transform:scale(1.22) translate3d(3%,2%,0) rotate(2.5deg)}100%{transform:scale(1.12) translate3d(-1%,3%,0) rotate(-2deg)}}
 .mono{font-family:'JetBrains Mono',ui-monospace,monospace}
@@ -140,6 +153,13 @@ a{color:inherit;text-decoration:none}
 .bar{height:4px;border-radius:4px;background:#232839;margin-top:10px;overflow:hidden}
 .bar span{display:block;height:100%;width:0;background:linear-gradient(90deg,var(--purple),var(--cyan));transition:width 1s linear}
 .games{display:flex;flex-direction:column;gap:8px}
+.history-toggle{margin-top:8px;color:var(--muted);font-size:12px}
+.history-toggle[hidden]{display:none}
+.history-toggle summary{cursor:pointer;padding:6px 0}
+.history-toggle summary:hover{color:var(--text)}
+.history-toggle .games{margin-top:4px;color:var(--text)}
+.mini>div:nth-child(2){min-width:0;overflow-wrap:anywhere}
+.mini small{display:block;color:var(--muted);font-size:12px}
 .mini{display:flex;align-items:center;gap:10px;padding:8px 10px;border-radius:12px;background:#0f1117;border:1px solid var(--line);font-size:13px;transition:border-color .2s}
 a.mini:hover{border-color:#3a4157}
 .mini .poster{width:32px;height:46px;border-radius:6px;font-size:12px;background-size:cover;background-position:top center}
@@ -291,6 +311,7 @@ canvas{display:block;width:100%;height:auto;image-rendering:pixelated;touch-acti
 </head>
 <body>
 <div class="bgfx" aria-hidden="true"><div class="bgl" id="bg1"></div><div class="bgl" id="bg2"></div></div>
+<button type="button" id="restore-hub" data-i18n="restoreHub" hidden></button>
 <main class="hub">
   <header class="head">
     <div class="who">
@@ -324,7 +345,15 @@ canvas{display:block;width:100%;height:auto;image-rendering:pixelated;touch-acti
       </div>
     </div>
     <div class="sec">
-      <div class="lbl"><span data-i18n="listening">Listening</span></div>
+      <div class="lbl"><span data-i18n="listening">Listening</span>
+        <div class="video-tools" id="video-tools" hidden>
+          <input type="file" id="clip-files" accept="video/*" multiple hidden>
+          <button type="button" id="choose-clip" data-i18n="localClip"></button>
+          <button type="button" id="clear-clip" data-i18n="clearClip" hidden></button>
+          <button type="button" id="focus-video" data-i18n="focusVideo" hidden></button>
+        </div>
+      </div>
+      <div class="meta" id="clip-status" role="status" hidden></div>
       <div class="player">
         <div class="pl">
           <div class="frame" id="pf">
@@ -374,7 +403,7 @@ canvas{display:block;width:100%;height:auto;image-rendering:pixelated;touch-acti
           <div class="bar" id="w-bar" hidden><span></span></div>
         </div>
       </a>
-      <div class="games" id="w-more" style="margin-top:8px"></div>
+      <details class="history-toggle" id="w-history" hidden><summary data-i18n="history">Recent history</summary><div class="games" id="w-more"></div></details>
       <div class="profile-row">
         <a class="profile" href="https://simkl.com/8094166/" target="_blank" rel="noopener">
           <img src="assets/simkl.svg" alt=""><span><b>uWaazy</b> <span data-i18n="onSimkl">on Simkl</span></span><em data-i18n="open">open ↗</em>
@@ -395,7 +424,7 @@ canvas{display:block;width:100%;height:auto;image-rendering:pixelated;touch-acti
           <div class="meta" id="g-meta"></div>
         </div>
       </div>
-      <div class="games" id="g-more" style="margin-top:8px"></div>
+      <details class="history-toggle" id="g-history" hidden><summary data-i18n="history">Recent history</summary><div class="games" id="g-more"></div></details>
       <div class="profile-row">
         <a class="profile" href="https://yourgamerprofile.com/uWaazy" target="_blank" rel="noopener">
           <img src="assets/logo.png" alt=""><span><b>uWaazy</b> <span data-i18n="onYgp">on Your Gamer Profile</span><span class="profile-sub" id="g-stats" hidden></span></span><em data-i18n="open">open ↗</em>
@@ -533,7 +562,8 @@ const CFG={simklApi:'/api/simkl',localSimkl:'http://127.0.0.1:18095/simkl',demo:
 const $=id=>document.getElementById(id);
 
 const I18N={
-en:{liveNow:'LIVE',listening:'Listening',watching:'Watching',playing:'Playing',open:'open ↗',onSimkl:'on Simkl',onYgp:'on Your Gamer Profile',onGh:'on GitHub',
+en:{history:'Recent history',liveNow:'LIVE',listening:'Listening',watching:'Watching',playing:'Playing',open:'open ↗',onSimkl:'on Simkl',onYgp:'on Your Gamer Profile',onGh:'on GitHub',
+ localClip:'Local video',clearClip:'Remove',focusVideo:'Hide hub',restoreHub:'Back to hub',clipError:'Could not play this video.',clipWait:'Waiting for playback position…',clipMatch:'No matching local video.',clipBasic:'Synced to track position',clipCommunity:'Synced with ivLyrics',
  nowListening:'Listening now',lastTrack:'Last track',noTrack:'No recent track',noScrobbles:'No recent scrobbles yet',previewPlay:'Play 30s preview',previewPause:'Pause preview',lfLoading:'Loading Last.fm…',lfChecking:'Checking recent scrobbles',lfDown:'Last.fm temporarily unavailable',retrying:'Retrying automatically',
  lfTotalLabel:'Last.fm · total scrobbles',lfTrack7d:'Last.fm · top track / week',lfAlbum7d:'Last.fm · top album / week',lfArtist7d:'Last.fm · top artist / week',lfTop:'Last.fm · top album / 6 mos',lfAlbumAll:'Last.fm · top album / total',lfTrackAll:'Last.fm · top track / total',lfArtist1y:'Last.fm · top artist / 1 year',lfArtistAll:'Last.fm · top artist / total',lfLoved:'Last.fm · loved tracks',lovedWord:'loved tracks',inProfile:'scrobbles in profile',lastWeek:'last 7 days',lastYear:'last 12 months',allTime:'all time',
  sfTotalLabel:'stats.fm · total streams',sfHours24h:'stats.fm · today (24h)',sfHours7d:'stats.fm · last 7 days',sfTrack24h:'stats.fm · top track / 24h',sfTrack7d:'stats.fm · top track / week',sfAlbum7d:'stats.fm · top album / week',sfArtist7d:'stats.fm · top artist / week',sfTop:'stats.fm · top album / 4 wks',sfTrack4w:'stats.fm · top track / 4 wks',sfArtist4w:'stats.fm · top artist / 4 wks',sfTrack6m:'stats.fm · top track / 6 mos',sfAlbum6m:'stats.fm · top album / 6 mos',sfArtist6m:'stats.fm · top artist / 6 mos',sfTrackAll:'stats.fm · top track / total',sfAlbumAll:'stats.fm · top album / total',sfArtistAll:'stats.fm · top artist / total',sfGenre4w:'stats.fm · top genre / 4 wks',sfPlaylist4w:'stats.fm · top playlist / 4 wks',
@@ -545,7 +575,8 @@ en:{liveNow:'LIVE',listening:'Listening',watching:'Watching',playing:'Playing',o
  playingNow:'Playing now',lastPlayed:'Last played',idle:'Idle',session:'Session',total:'total',recently:'Recently played',noGames:'No recent games',syncHint:'Sync your Playnite library to show play history',ygpGames:'{n} games',ygpTop:'Most played: {name}',
  ghLatest:'Latest activity',ghProfile:'GitHub profile',justNow:'just now',stacksBtn:'Stacks',devStack:'DEVELOPER STACK',stacksTitle:'STACKS & LANGUAGES',expand:'expand',collapse:'collapse',stLanguages:'LANGUAGES',stPlatforms:'PLATFORMS',stData:'DATA',stTools:'TOOLS',publicRepos:'public repositories analyzed',
  gameJump:"Jump over Taylor's trophy!",gameStart:'Tap, click or press Space to start',gameOver:'Taylor had the trophy.',gameBtn:'KANYE JUMP (TAP / SPACE)',hi:'HI',score:'SCORE',gameFire:'IMMA LET YOU FINISH…'},
-pt:{liveNow:'AO VIVO',listening:'Ouvindo',watching:'Assistindo',playing:'Jogando',open:'abrir ↗',onSimkl:'no Simkl',onYgp:'no Your Gamer Profile',onGh:'no GitHub',
+pt:{history:'Histórico recente',liveNow:'AO VIVO',listening:'Ouvindo',watching:'Assistindo',playing:'Jogando',open:'abrir ↗',onSimkl:'no Simkl',onYgp:'no Your Gamer Profile',onGh:'no GitHub',
+ localClip:'Vídeo local',clearClip:'Remover',focusVideo:'Ocultar hub',restoreHub:'Voltar ao hub',clipError:'Não foi possível reproduzir o vídeo.',clipWait:'Aguardando a posição da faixa…',clipMatch:'Nenhum vídeo local correspondente.',clipBasic:'Sincronizado pela posição da faixa',clipCommunity:'Sincronizado com o ivLyrics',
  nowListening:'Ouvindo agora',lastTrack:'Última música',noTrack:'Nenhuma música recente',noScrobbles:'Ainda sem scrobbles recentes',previewPlay:'Ouvir prévia de 30s',previewPause:'Pausar prévia',lfLoading:'Carregando Last.fm…',lfChecking:'Verificando scrobbles recentes',lfDown:'Last.fm indisponível no momento',retrying:'Tentando de novo automaticamente',
  lfTotalLabel:'Last.fm · total de scrobbles',lfTrack7d:'Last.fm · top música / semana',lfAlbum7d:'Last.fm · top álbum / semana',lfArtist7d:'Last.fm · top artista / semana',lfTop:'Last.fm · top álbum / 6 meses',lfAlbumAll:'Last.fm · top álbum / total',lfTrackAll:'Last.fm · top música / total',lfArtist1y:'Last.fm · top artista / 1 ano',lfArtistAll:'Last.fm · top artista / total',lfLoved:'Last.fm · faixas favoritas',lovedWord:'favoritas',inProfile:'scrobbles no perfil',lastWeek:'últimos 7 dias',lastYear:'último 1 ano',allTime:'todo o perfil',
  sfTotalLabel:'stats.fm · total de streams',sfHours24h:'stats.fm · hoje (24h)',sfHours7d:'stats.fm · últimos 7 dias',sfTrack24h:'stats.fm · top música / 24h',sfTrack7d:'stats.fm · top música / semana',sfAlbum7d:'stats.fm · top álbum / semana',sfArtist7d:'stats.fm · top artista / semana',sfTop:'stats.fm · top álbum / 4 sem.',sfTrack4w:'stats.fm · top música / 4 sem.',sfArtist4w:'stats.fm · top artista / 4 sem.',sfTrack6m:'stats.fm · top música / 6 meses',sfAlbum6m:'stats.fm · top álbum / 6 meses',sfArtist6m:'stats.fm · top artista / 6 meses',sfTrackAll:'stats.fm · top música / total',sfAlbumAll:'stats.fm · top álbum / total',sfArtistAll:'stats.fm · top artista / total',sfGenre4w:'stats.fm · top gênero / 4 sem.',sfPlaylist4w:'stats.fm · top playlist / 4 sem.',
@@ -557,7 +588,8 @@ pt:{liveNow:'AO VIVO',listening:'Ouvindo',watching:'Assistindo',playing:'Jogando
  playingNow:'Jogando agora',lastPlayed:'Último jogado',idle:'Ocioso',session:'Sessão',total:'no total',recently:'Jogado recentemente',noGames:'Nenhum jogo recente',syncHint:'Sincronize sua biblioteca do Playnite para ver o histórico',ygpGames:'{n} jogos',ygpTop:'Mais jogado: {name}',
  ghLatest:'Atividade recente',ghProfile:'Perfil do GitHub',justNow:'agora mesmo',stacksBtn:'Stacks',devStack:'DEVELOPER STACK',stacksTitle:'STACKS & LINGUAGENS',expand:'ampliar',collapse:'recolher',stLanguages:'LANGUAGES',stPlatforms:'PLATFORMS',stData:'DATA',stTools:'TOOLS',publicRepos:'repositórios públicos analisados',
  gameJump:'Pule o troféu da Taylor!',gameStart:'Toque, clique ou aperte Espaço para começar',gameOver:'A Taylor ficou com o troféu.',gameBtn:'KANYE PULA (TOQUE / ESPAÇO)',hi:'REC',score:'PONTOS',gameFire:'DEIXA EU TERMINAR…'},
-es:{liveNow:'EN VIVO',listening:'Escuchando',watching:'Viendo',playing:'Jugando',open:'abrir ↗',onSimkl:'en Simkl',onYgp:'en Your Gamer Profile',onGh:'en GitHub',
+es:{history:'Historial reciente',liveNow:'EN VIVO',listening:'Escuchando',watching:'Viendo',playing:'Jugando',open:'abrir ↗',onSimkl:'en Simkl',onYgp:'en Your Gamer Profile',onGh:'en GitHub',
+ localClip:'Vídeo local',clearClip:'Quitar',focusVideo:'Ocultar hub',restoreHub:'Volver al hub',clipError:'No se pudo reproducir el vídeo.',clipWait:'Esperando la posición de la canción…',clipMatch:'Ningún vídeo local coincide.',clipBasic:'Sincronizado con la posición de la canción',clipCommunity:'Sincronizado con ivLyrics',
  nowListening:'Escuchando ahora',lastTrack:'Última canción',noTrack:'Sin canciones recientes',noScrobbles:'Aún sin scrobbles recientes',previewPlay:'Escuchar avance de 30s',previewPause:'Pausar avance',lfLoading:'Cargando Last.fm…',lfChecking:'Revisando scrobbles recientes',lfDown:'Last.fm no disponible por ahora',retrying:'Reintentando automáticamente',
  lfTotalLabel:'Last.fm · total de scrobbles',lfTrack7d:'Last.fm · top canción / semana',lfAlbum7d:'Last.fm · top álbum / semana',lfArtist7d:'Last.fm · top artista / semana',lfTop:'Last.fm · top álbum / 6 meses',lfAlbumAll:'Last.fm · top álbum / total',lfTrackAll:'Last.fm · top canción / total',lfArtist1y:'Last.fm · top artista / 1 año',lfArtistAll:'Last.fm · top artista / total',lfLoved:'Last.fm · canciones favoritas',lovedWord:'favoritas',inProfile:'scrobbles en el perfil',lastWeek:'últimos 7 días',lastYear:'último año',allTime:'histórico',
  sfTotalLabel:'stats.fm · total de streams',sfHours24h:'stats.fm · hoy (24h)',sfHours7d:'stats.fm · últimos 7 días',sfTrack24h:'stats.fm · top canción / 24h',sfTrack7d:'stats.fm · top canción / semana',sfAlbum7d:'stats.fm · top álbum / semana',sfArtist7d:'stats.fm · top artista / semana',sfTop:'stats.fm · top álbum / 4 sem.',sfTrack4w:'stats.fm · top canción / 4 sem.',sfArtist4w:'stats.fm · top artista / 4 sem.',sfTrack6m:'stats.fm · top canción / 6 meses',sfAlbum6m:'stats.fm · top álbum / 6 meses',sfArtist6m:'stats.fm · top artista / 6 meses',sfTrackAll:'stats.fm · top canción / total',sfAlbumAll:'stats.fm · top álbum / total',sfArtistAll:'stats.fm · top artista / total',sfGenre4w:'stats.fm · top género / 4 sem.',sfPlaylist4w:'stats.fm · top playlist / 4 sem.',
@@ -680,30 +712,172 @@ function pickBg(){
 setInterval(()=>{if(!BG.music&&!document.hidden){BG.idx++;pickBg()}},14e3);
 
 const NP_URL='https://widget.nowplaying.site/NCHtxlyDh553sEwM';
-const NP={lastLive:0,lf:null,key:'',canvasUrl:'',busy:false,off:false,mode:(Q.get('player')||'auto').toLowerCase()};
+const NP={lastLive:0,lf:null,key:'',busy:false,off:false,mode:(Q.get('player')||'auto').toLowerCase()};
 const musicLive=()=>Date.now()-NP.lastLive<45e3;
 const npNum=k=>{const v=parseFloat(Q.get(k));return isNaN(v)?null:v};
-function clearCanvas(){$('track-art')?.classList.remove('has-canvas');document.querySelectorAll('#track-art .ta-canvas').forEach(v=>{try{v.pause()}catch{}v.remove()});NP.canvasUrl=''}
-function setCanvas(url){
-  if(NP.off)return;
-  if(!url){clearCanvas();return}
-  if(NP.canvasUrl===url&&document.querySelector('#track-art .ta-canvas'))return;
-  clearCanvas();
-  NP.canvasUrl=url;
-  const art=$('track-art');
-  const v=document.createElement('video');
-  v.className='ta-canvas';
-  v.src=url;
-  v.autoplay=true;
-  v.loop=true;
-  v.muted=true;
-  v.playsInline=true;
-  v.setAttribute('muted','');
-  v.setAttribute('playsinline','');
-  v.oncanplay=()=>{v.classList.add('on');art.classList.add('has-canvas');v.play().catch(()=>{})};
-  v.onerror=()=>{if(NP.canvasUrl===url)clearCanvas()};
-  art.append(v);
+const clip = { files: new Map(), key: '', video: null, source: null, timing: null, failed: new Set(), timeout: null };
+const background = document.querySelector('.bgfx');
+const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
+
+function focusVideo(active) {
+  if (document.body.classList.contains('video-only') === active) return;
+  document.body.classList.toggle('video-only', active);
+  document.querySelector('.hub').inert = active;
+  $('restore-hub').hidden = !active;
+  const target = active ? 'restore-hub' : 'focus-video';
+  $(target).focus({ preventScroll: true });
 }
+$('focus-video').onclick = () => focusVideo(true);
+$('restore-hub').onclick = () => focusVideo(false);
+document.addEventListener('keydown', event => {
+  if (event.key === 'Escape') focusVideo(false);
+});
+$('choose-clip').onclick = () => $('clip-files').click();
+$('clip-files').onchange = event => {
+  const files = Array.from(event.target.files);
+  if (!files.length) return;
+  event.target.value = '';
+  clip.files.clear();
+  for (const file of files) {
+    const stem = file.name.replace(/\.[^.]+$/, '');
+    const id = stem.match(/\[([\w-]{11})\]$/)?.[1];
+    clip.files.set(id || stem, file);
+  }
+  clip.key = files.length === 1 ? NP.key : '';
+  clip.failed.clear();
+  renderTrack();
+  refreshLastfmPlayback();
+};
+$('clear-clip').onclick = () => {
+  clip.files.clear();
+  clip.failed.clear();
+  renderTrack();
+};
+
+function clipStatus(message) {
+  const status = $('clip-status');
+  status.hidden = !message;
+  status.textContent = message ? T(message) : '';
+}
+
+function clearCanvas(replacing = false) {
+  const video = clip.video;
+  if (!video) return;
+  clip.video = null;
+  clip.source = null;
+  clearTimeout(clip.timeout);
+  $('track-art').classList.remove('has-canvas');
+  $('focus-video').hidden = true;
+  if (!replacing) focusVideo(false);
+  video.pause();
+  if (video.src.startsWith('blob:')) URL.revokeObjectURL(video.src);
+  video.removeAttribute('src');
+  video.load();
+  video.remove();
+}
+
+function trackPosition(track) {
+  const elapsed = track.paused || !track.sampledAt ? 0 : Date.now() - track.sampledAt;
+  return Math.max(0, (Number(track.progressMs) || 0) + elapsed);
+}
+
+function clipPosition(seconds, timing) {
+  if (!timing) return seconds;
+  let position = seconds + timing.start;
+  let boundary = timing.start;
+  for (const {start, end} of timing.skips) {
+    if (position < start) break;
+    position += Math.max(0, end - Math.max(start, boundary));
+    boundary = Math.max(boundary, end);
+  }
+  return position;
+}
+
+function syncVideo() {
+  const video = clip.video;
+  if (!video || !video.readyState) return;
+  const track = NP.lf?.current;
+  if (document.hidden || !musicLive() || (track?.paused && video.loop)) {
+    video.pause();
+    return;
+  }
+  if (!video.loop && track) {
+    const position = trackPosition(track);
+    const target = clipPosition(position / 1000, clip.timing);
+    if (target >= video.duration || position >= track.durationMs) {
+      video.pause();
+      focusVideo(false);
+      $('focus-video').hidden = true;
+      video.classList.remove('on');
+      return;
+    }
+    if (!video.seeking && Math.abs(target - video.currentTime) > .35) video.currentTime = target;
+    if (track.paused) {
+      video.pause();
+      return;
+    }
+  }
+  if (video.paused) video.play().catch(error => {
+    if (error.name !== 'AbortError' && clip.video === video) video.onerror();
+  });
+}
+
+function setCanvas(url, track) {
+  const enabled = !document.body.classList.contains('no-bg');
+  $('video-tools').hidden = !enabled || (!NP.key && !clip.files.size);
+  $('choose-clip').hidden = !NP.key;
+  $('clear-clip').hidden = !clip.files.size;
+  let file, timing, status;
+  if (NP.key && enabled && clip.files.size) {
+    timing = track.timings?.find(t => clip.files.has(t.id));
+    file = clip.files.get(timing?.id) || clip.files.get(`${track.artist} - ${track.title}`);
+    if (!file && clip.key === NP.key) file = clip.files.values().next().value;
+    if (!file) status = 'clipMatch';
+    else if (clip.failed.has(file)) status = 'clipError';
+    else if (!Number.isFinite(track.progressMs) || !track.sampledAt) status = 'clipWait';
+    else status = timing ? 'clipCommunity' : 'clipBasic';
+  }
+  clipStatus(status);
+  const local = status === 'clipCommunity' || status === 'clipBasic';
+  const source = local ? file : (!NP.off && url);
+  const full = enabled && (local || !reducedMotion.matches);
+  clip.timing = timing;
+  if (source && source === clip.source && full === clip.video.classList.contains('bg-video')) {
+    syncVideo();
+    return;
+  }
+  if (!source || clip.failed.has(source)) return clearCanvas();
+  clearCanvas(full);
+  const video = document.createElement('video');
+  clip.video = video;
+  clip.source = source;
+  video.className = full ? 'bg-video' : 'ta-canvas';
+  video.loop = !local;
+  video.muted = true;
+  video.playsInline = true;
+  video.onloadedmetadata = syncVideo;
+  video.onplaying = () => {
+    if (clip.video !== video) return;
+    clearTimeout(clip.timeout);
+    video.classList.add('on');
+    if (full) $('focus-video').hidden = false;
+    else $('track-art').classList.add('has-canvas');
+  };
+  video.onerror = () => {
+    if (clip.video !== video) return;
+    clip.failed.add(source);
+    clearCanvas();
+    if (local) renderTrack();
+  };
+  if (local) video.ontimeupdate = syncVideo;
+  clip.timeout = setTimeout(() => {
+    if (clip.video === video && !video.readyState) video.onerror();
+  }, 12000);
+  (full ? background : $('track-art')).append(video);
+  video.src = local ? URL.createObjectURL(file) : url;
+}
+document.addEventListener('visibilitychange', syncVideo);
+reducedMotion.addEventListener('change', renderTrack);
 function clearNp(){document.querySelectorAll('#track-art .ta-np').forEach(o=>o.remove());clearCanvas();NP.busy=false}
 (function(){
   if(NP.mode==='lastfm'){NP.off=true;return}
@@ -785,10 +959,10 @@ function renderTrackProgress(live,track){
   clearInterval(mtick);
   const box=$('m-prog'),bar=$('m-bar'),tm=$('m-time');
   if(!box||!bar||!tm)return;
-  const dur=Number(track?.durationMs)||0,prog=Number(track?.progressMs)||0,at=Number(track?.sampledAt)||0;
+  const dur=Number(track?.durationMs)||0;
   if(!live||dur<=0){box.hidden=true;return}
   const up=()=>{
-    const cur=Math.min(dur,Math.max(0,prog+(at?Date.now()-at:0)));
+    const cur=Math.min(dur,trackPosition(track));
     bar.style.width=Math.min(100,cur/dur*100)+'%';
     tm.textContent=`${mmss(cur/1000)} / ${mmss(dur/1000)}`;
   };
@@ -811,20 +985,25 @@ function renderTrack(){
   const canvasUrl=live?(track?.canvasUrl||lf?.trackInfo?.canvasUrl||''):'';
   if(key!==NP.key){
     NP.key=key;
+    clip.failed.clear();
     if(!key)clearNp();
   }
-  if(key)setCanvas(canvasUrl);else clearCanvas();
+  setCanvas(canvasUrl,track);
   if(live&&lf?.trackInfo)renderTrackInsights(lf.trackInfo);
   else{const b=$('track-insights');b.hidden=true;b.innerHTML=''}
   BG.music=live&&track?.image?track.image:null;pickBg();
 }
 function renderLastfmPlayback(lf){
   if(lf?.error)return;
-  if(lf?.live)NP.lastLive=Date.now();
-  if(NP.lf&&!lf.trackInfo&&NP.lf.trackInfo)lf.trackInfo=NP.lf.trackInfo;
+  NP.lastLive=lf?.live?Date.now():0;
+  const previous=NP.lf?.current;
+  if(previous && lf.current && previous.title===lf.current.title && previous.artist===lf.current.artist){
+    if(!lf.trackInfo)lf.trackInfo=NP.lf.trackInfo;
+    if(!lf.current.timings)lf.current.timings=previous.timings;
+  }
   NP.lf=lf;renderTrack();
 }
-setInterval(renderTrack,5e3);
+setInterval(()=>{if(!document.hidden)renderTrack()},5e3);
 
 function setAlbumImage(id,url,round=false){
   const img=$(id);
@@ -971,7 +1150,8 @@ function initTexts(){
   $('g-pill').textContent=T('loading');
   renderTrack();
 }
-function renderMusic(data){
+let playbackRevision=0;
+function renderMusic(data,revision=playbackRevision){
   const lf=data?.lastfm||{},sf=data?.statsfm||{};
   const isLb=lf.provider==='listenbrainz';
   if(lf.error){
@@ -992,7 +1172,7 @@ function renderMusic(data){
   }else{
     $('sf-value').textContent=T('noAlbum');$('sf-meta').textContent=T('noRanking');
   }
-  renderLastfmPlayback(lf);
+  if(revision===playbackRevision && !clip.files.size)renderLastfmPlayback(lf);
 }
 async function loadMusic(){
   try{
@@ -1035,17 +1215,40 @@ async function loadMusic(){
       });
       return;
     }
-    const r=await fetch('/api/music',{cache:'no-store'});if(!r.ok)throw new Error(T('unavailable'));renderMusic(await r.json());
+    const revision=playbackRevision;
+    const r=await fetch('/api/music',{cache:'no-store',signal:AbortSignal.timeout(30000)});
+    if(!r.ok)throw new Error(T('unavailable'));
+    renderMusic(await r.json(),revision);
   }catch(e){
     $('lf-label').textContent=T('lfFailed');$('lf-value').textContent=e.message||T('unavailable');$('lf-meta').textContent='';
     $('sf-label').textContent='stats.fm';$('sf-value').textContent=T('unavailable');$('sf-meta').textContent='';
     if(!NP.lf){$('track-title').textContent=T('lfDown');$('track-artist').textContent=T('retrying')}
   }
 }
+let playbackRequest;
 async function refreshLastfmPlayback(){
-  if(CFG.demo)return;
-  try{const r=await fetch('/api/music?recent=1',{cache:'no-store'});if(!r.ok)return;const data=await r.json();renderLastfmPlayback(data?.lastfm||{})}
-  catch{}
+  if(CFG.demo || document.hidden)return;
+  const sync=clip.files.size>0;
+  if(playbackRequest?.sync===sync)return;
+  playbackRequest?.controller.abort();
+  const request={sync,controller:new AbortController()};
+  playbackRequest=request;
+  const timeout=setTimeout(()=>request.controller.abort(),15000);
+  try{
+    const url='/api/music?recent=1'+(sync?'&sync=1':'');
+    const r=await fetch(url,{cache:'no-store',signal:request.controller.signal});
+    if(!r.ok)return;
+    const data=await r.json();
+    if(playbackRequest===request && data.lastfm && !data.lastfm.error){
+      playbackRevision++;
+      renderLastfmPlayback(data.lastfm);
+    }
+  }catch{
+    if(!musicLive())renderTrack();
+  }finally{
+    clearTimeout(timeout);
+    if(playbackRequest===request)playbackRequest=null;
+  }
 }
 
 const DEMO_W={live:false,title:'Dragon Ball Super: Beerus',type:'anime',episode:'S01E04',episodeTitle:'The God of Saiyans',watchedAt:new Date(Date.now()-4*36e5).toISOString(),runtimeMin:25,poster:null,url:'https://simkl.com/8094166/dashboard/'};
@@ -1053,6 +1256,7 @@ let tick;
 function renderWatch(w){
   clearInterval(tick);const pill=$('w-pill'),bar=$('w-bar'),wMore=$('w-more');
   if(wMore)wMore.innerHTML='';
+  $('w-history').hidden=true;
   const poster=$('w-poster');poster.style.backgroundImage='';poster.textContent='▶';
   if(!w||!w.title){pill.textContent=T('nothingYet');pill.className='pill';bar.hidden=true;$('w-title').textContent=T('noHistory');$('w-meta').textContent=T('watchHint');return}
   const loc=(w.i18n&&w.i18n[LANG])||{};
@@ -1062,14 +1266,21 @@ function renderWatch(w){
   $('w-title').textContent=wTitle;bg(poster,wPoster);if(w.url)$('watch').href=w.url;
   if(wPoster){BG.movie=wPoster;pickBg()}
   if(wMore&&Array.isArray(w.recent)&&w.recent.length){
-    w.recent.slice(0,2).forEach(x=>{
+    w.recent.filter(x=>x?.title && (x.title!==w.title || x.episode!==w.episode)).slice(0,2).forEach(x=>{
       const xl=(x.i18n&&x.i18n[LANG])||{};
       const el=document.createElement('a');el.className='mini';el.href=x.url||'https://simkl.com/8094166/';el.target='_blank';el.rel='noopener';
       const p=document.createElement('div');p.className='poster';p.textContent='▶';bg(p,xl.poster||x.poster);
       const n=document.createElement('div');n.textContent=xl.title||x.title;
+      const episodeTitle=xl.episodeTitle||x.episodeTitle;
+      if(episodeTitle){
+        const detail=document.createElement('small');
+        detail.textContent=episodeTitle;
+        n.append(detail);
+      }
       const t=document.createElement('span');t.textContent=[x.episode,x.watchedAt?ago(x.watchedAt):''].filter(Boolean).join(' · ');
       el.append(p,n,t);wMore.append(el);
     });
+    $('w-history').hidden=!wMore.children.length;
   }
   const epLabel=[w.episode,wEpTitle].filter(Boolean).join(' · ');
   const ep=epLabel?epLabel+' · ':'';
@@ -1098,7 +1309,7 @@ function renderWatch(w){
     $('w-meta').textContent=ep+(w.watchedAt?ago(w.watchedAt):'');
   }
 }
-let watchShown=false;
+let watchShown=false,watchPending=false;
 async function fetchLocalSimkl(){
   if(!CFG.localSimkl)return null;
   try{
@@ -1110,15 +1321,25 @@ async function fetchLocalSimkl(){
 }
 const watchTs=w=>Date.parse(w?.watchedAt||0)||0;
 async function loadWatch(){
+  if(watchPending)return;
+  watchPending=true;
   try{if(CFG.demo){renderWatch(DEMO_W);return}
     const [remoteRes,localRes]=await Promise.allSettled([
-      fetch(`${CFG.simklApi}?lang=${encodeURIComponent(LANG)}`,{cache:'no-store'}).then(async r=>({ok:r.ok,status:r.status,data:await r.json()})),
+      fetch(`${CFG.simklApi}?lang=${encodeURIComponent(LANG)}`,{cache:'no-store',signal:AbortSignal.timeout(30000)}).then(async r=>({ok:r.ok,status:r.status,data:await r.json()})),
       fetchLocalSimkl()
     ]);
     const local=localRes.status==='fulfilled'&&localRes.value&&localRes.value.title?localRes.value:null;
     const remoteVal=remoteRes.status==='fulfilled'?remoteRes.value:null;
     const remote=remoteVal&&remoteVal.ok&&!remoteVal.data?.error&&remoteVal.data?.title?remoteVal.data:null;
-    const show=w=>{renderWatch(w);watchShown=true;if(!w.live&&!w.stale){try{localStorage.setItem('lastWatch',JSON.stringify(w))}catch{}}};
+    const show=w=>{
+      if(w===local && !w.recent?.length && remote){
+        const history=remote.live?[]:[remote];
+        w={...w,recent:history.concat(remote.recent||[])};
+      }
+      renderWatch(w);
+      watchShown=true;
+      if(!w.live&&!w.stale){try{localStorage.setItem('lastWatch',JSON.stringify(w))}catch{}}
+    };
     if(local&&local.live){show(local);return}
     if(remote&&remote.live){show(remote);return}
     const pool=[local,remote].filter(Boolean);
@@ -1130,6 +1351,8 @@ async function loadWatch(){
     if(watchShown)return;
     try{const c=JSON.parse(localStorage.getItem('lastWatch')||'null');if(c&&c.title){c.live=false;renderWatch(c);watchShown=true;return}}catch{}
     renderWatch(null);$('w-pill').textContent=T('apiError');$('w-title').textContent=T('simklDown');$('w-meta').textContent=e.message||T('simklHint');
+  }finally{
+    watchPending=false;
   }
 }
 
@@ -1181,8 +1404,9 @@ function renderGameStats(stats){
 }
 function renderGames(d){
   clearInterval(gtick);const pill=$('g-pill'),more=$('g-more');more.innerHTML='';
+  $('g-history').hidden=true;
   renderGameStats(d?.stats);
-  const list=((d&&d.recent)||[]).slice();let main=null;
+  const list=Array.isArray(d?.recent)?d.recent.filter(x=>x?.name):[];let main=null;
   if(d&&d.now){main=d.now;pill.textContent=T('playingNow');pill.className='pill live';
     const up=()=>{$('g-meta').textContent=T('session')+' '+mmss((Date.now()-new Date(main.startedAt))/1e3)};up();gtick=setInterval(up,1000)}
   else if(list[0]){main=list.shift();pill.textContent=T('lastPlayed');pill.className='pill';
@@ -1192,15 +1416,41 @@ function renderGames(d){
   const mainCover=resolveGameCover(main);
   $('g-title').textContent=main.name;$('g-poster').style.backgroundImage='';$('g-poster').textContent='🎮';bgSafe($('g-poster'),mainCover);
   if(mainCover){BG.game=mainCover;pickBg()}
-  list.slice(0,2).forEach(x=>{const e=document.createElement('div');e.className='mini';
+  list.filter(x=>x.name.toLowerCase()!==main.name.toLowerCase()).slice(0,2).forEach(x=>{const e=document.createElement('div');e.className='mini';
     const p=document.createElement('div');p.className='poster';p.textContent='🎮';bgSafe(p,resolveGameCover(x));
-    const n=document.createElement('div');n.textContent=x.name;const t=document.createElement('span');t.textContent=x.endedAt?ago(x.endedAt):'';
+    const n=document.createElement('div');n.textContent=x.name;
+    if(x.hours>0){
+      const hours=document.createElement('small');
+      hours.textContent=nf(x.hours)+' h '+T('total');
+      n.append(hours);
+    }
+    const t=document.createElement('span');
+    const playedAt=x.endedAt||x.playedAt;
+    t.textContent=playedAt?ago(playedAt):'';
     e.append(p,n,t);more.append(e)});
+  $('g-history').hidden=!more.children.length;
 }
+let lastGames=null,gamesPending=false;
 async function loadGames(){
+  if(gamesPending)return;
+  gamesPending=true;
   try{if(CFG.demo){renderGames(DEMO_G);return}
-    const r=await fetch('/api/activity',{cache:'no-store'});if(!r.ok)throw 0;renderGames(await r.json())
-  }catch(e){renderGames(null)}
+    const r=await fetch('/api/activity',{cache:'no-store',signal:AbortSignal.timeout(20000)});
+    if(!r.ok)throw new Error(T('unavailable'));
+    const data=await r.json();
+    renderGames(data);
+    lastGames=data;
+  }catch{
+    if(!lastGames)renderGames(null);
+    $('g-pill').textContent=T('unavailable');
+    $('g-pill').className='pill';
+    if(lastGames?.now){
+      clearInterval(gtick);
+      $('g-meta').textContent=T('retrying');
+    }
+  }finally{
+    gamesPending=false;
+  }
 }
 
 const LANG_META={
@@ -1415,7 +1665,7 @@ initTexts();
 loadMusic();loadWatch();loadGames();loadLive();loadGithub();loadGithubStacks();
 setInterval(refreshLastfmPlayback,10e3);setInterval(loadMusic,15*60e3);
 setInterval(()=>{if(!document.hidden)loadWatch()},12e3);setInterval(()=>{if(!document.hidden)loadGames()},12e3);setInterval(loadGithub,10*60e3);setInterval(()=>{if(!document.hidden)loadLive()},20e3);
-document.addEventListener('visibilitychange',()=>{if(!document.hidden){loadWatch();loadGames();loadLive();renderDailyVerse()}});
+document.addEventListener('visibilitychange',()=>{if(!document.hidden){refreshLastfmPlayback();loadWatch();loadGames();loadLive();renderDailyVerse()}});
 
 const SFX=(function(){
   let ctx=null,bufAllDay=null,bufBey=null,loading=false;

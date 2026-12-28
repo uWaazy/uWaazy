@@ -170,13 +170,23 @@ function normalizeRecent(recentData) {
   return { live: !!live, current: mapTrack(live), lastTrack: mapTrack(live || latest) };
 }
 
+let streamRequest;
+function currentStream() {
+  if (streamRequest) return streamRequest;
+  streamRequest = withCache('sf-current', 3000, async () => {
+    const data = await safeJson(`${STATSFM_BASE}/users/${encodeURIComponent(STAT_USER)}/streams/current`, 4500);
+    return { item: data?.item, sampledAt: Date.now() };
+  }).finally(() => { streamRequest = null; });
+  return streamRequest;
+}
+
 async function findStatsfmTrack(title, artist) {
   const nTitle = norm(title);
   const nArtist = norm(artist);
   if (!nTitle) return null;
   if (STAT_USER) {
     const [cur, rec] = await Promise.all([
-      safeJson(`${STATSFM_BASE}/users/${encodeURIComponent(STAT_USER)}/streams/current`, 4500),
+      currentStream(),
       safeJson(`${STATSFM_BASE}/users/${encodeURIComponent(STAT_USER)}/streams/recent?limit=12`, 4500)
     ]);
     const candidates = [
@@ -427,7 +437,7 @@ async function getStatsfmRecent() {
   if (!STAT_USER) return null;
   const uEnc = encodeURIComponent(STAT_USER);
   const [cur, rec] = await Promise.all([
-    safeJson(`${STATSFM_BASE}/users/${uEnc}/streams/current`, 4500),
+    currentStream(),
     safeJson(`${STATSFM_BASE}/users/${uEnc}/streams/recent?limit=1`, 4500)
   ]);
   const curTr = cur?.item?.track;
@@ -445,10 +455,10 @@ async function getStatsfmRecent() {
   }) : null;
   const curTs = cur?.item?.date ? Date.parse(cur.item.date) : 0;
   const live = Boolean(cur?.item?.isPlaying && curTr && (!curTs || Date.now() - curTs < 10 * 60e3));
-  const progExtra = live ? {
-    progressMs: Math.max(0, Number(cur?.item?.progressMs) || 0),
+  const progExtra = live && Number.isFinite(cur.item.progressMs) ? {
+    progressMs: Math.max(0, cur.item.progressMs),
     durationMs: Math.max(0, Number(curTr?.durationMs) || 0),
-    sampledAt: Date.now()
+    sampledAt: cur.sampledAt
   } : {};
   const current = live ? mapSf(curTr, cur?.item?.date, progExtra) : null;
   const lastTrack = mapSf(live ? curTr : recTr, live ? cur?.item?.date : recItem?.endTime, progExtra);
@@ -456,7 +466,49 @@ async function getStatsfmRecent() {
   return { live, current, lastTrack, provider: 'statsfm' };
 }
 
-async function getLastfmRecent({ forceLb = false } = {}) {
+const sameText = (a, b) => Boolean(a && b) && a.trim().normalize().toLowerCase() === b.trim().normalize().toLowerCase();
+
+async function communityTimings(track) {
+  const artist = track.artists?.[0]?.name;
+  if (!artist || !track.name) return [];
+  const key = JSON.stringify([artist, track.name, track.durationMs]);
+  return withCache('timings:' + key, 30 * 60e3, async () => {
+    const params = new URLSearchParams({ q: `artist:"${artist}" track:"${track.name}"`, limit: 10 });
+    const results = await fetchJson('https://api.deezer.com/search?' + params, 3000);
+    const matches = (results.data || []).filter(row =>
+      sameText(row.title, track.name) && sameText(row.artist?.name, artist) &&
+      Math.abs(row.duration * 1000 - track.durationMs) < 2500 && /^[A-Z]{2}[A-Z0-9]{3}\d{7}$/.test(row.isrc)
+    );
+    if (new Set(matches.map(row => row.isrc)).size !== 1) return [];
+    const query = new URLSearchParams({ isrc: matches[0].isrc });
+    const spotifyId = track.externalIds?.spotify?.[0];
+    if (spotifyId) query.set('trackId', spotifyId);
+    const result = await fetchJson('https://ivlis.kr/ivLyrics/openvideo/community?' + query, 3000);
+    if (!result.success || !Array.isArray(result.data?.videos)) throw new Error('Timing lookup failed');
+    return result.data.videos.filter(v => /^[\w-]{11}$/.test(v.youtubeVideoId) && Number(v.likes ?? 0) >= Number(v.dislikes ?? 0))
+      .sort((a, b) => b.score - a.score).slice(0, 20).map(v => ({
+        id: v.youtubeVideoId,
+        start: Math.max(0, Math.min(3600, Number(v.startTime) || 0)),
+        skips: Array.isArray(v.skipSegments) ? v.skipSegments.slice(0, 10).map(s => ({
+          start: Number(s?.start), end: Number(s?.end)
+        })).filter(s => s.start >= 0 && s.end > s.start && s.end <= 3600).sort((a,b) => a.start - b.start) : []
+      }));
+  });
+}
+
+async function getClipSync(current) {
+  const { item, sampledAt } = await currentStream();
+  const track = item?.track;
+  if (!sameText(track?.name, current.title) || !Array.isArray(track.artists)) return null;
+  const artistNames = track.artists.map(artist => artist.name);
+  if (!sameText(artistNames[0], current.artist) && !sameText(artistNames.slice(0, 3).join(', '), current.artist)) return null;
+  if (item.date && Date.now() - Date.parse(item.date) > 600000) return null;
+  if (!Number.isFinite(item.progressMs) || item.progressMs < 0 || !track.durationMs) return null;
+  const timings = await communityTimings(track).catch(() => null);
+  return { progressMs: item.progressMs, durationMs: track.durationMs, sampledAt, paused: item.isPlaying === false, timings };
+}
+
+async function getLastfmRecent({ forceLb = false, sync = false } = {}) {
   let recent = { live: false, current: null, lastTrack: null, provider: 'lastfm' };
   let failed = forceLb || MUSIC_PROVIDER === 'listenbrainz' || !LASTFM_KEY || Date.now() < lfDownUntil;
   if (!failed) {
@@ -484,7 +536,11 @@ async function getLastfmRecent({ forceLb = false } = {}) {
     }
   }
   const track = recent.lastTrack;
-  const trackInfo = await getTrackContext(track, recent.live);
+  const [trackInfo, clipSync] = await Promise.all([
+    getTrackContext(track, recent.live),
+    sync && recent.live && recent.current ? getClipSync(recent.current).catch(() => null) : null
+  ]);
+  if (clipSync) Object.assign(recent.current, clipSync);
   if (track) {
     if (!track.image) {
       track.image = trackInfo?.image || await resolveMediaImage('track', track.title, track.artist);
@@ -1008,7 +1064,7 @@ export default async function handler(req, res) {
   const forceLb = String(req.query?.provider || '').toLowerCase() === 'listenbrainz';
   if (req.query?.recent === '1') {
     try {
-      const recent = await getLastfmRecent({ forceLb });
+      const recent = await getLastfmRecent({ forceLb, sync: req.query?.sync === '1' });
       return res.status(200).json({ lastfm: recent });
     } catch (error) {
       return res.status(502).json({ lastfm: { error: error?.message || 'Last.fm unavailable' } });

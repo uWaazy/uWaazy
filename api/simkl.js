@@ -611,17 +611,18 @@ export default async function handler(req, res) {
     const localized = await enrichLocalization(obj);
     if (localized && localized.title && Array.isArray(S.recentDone) && S.recentDone.length) {
       const mainUrl = localized.url || '';
-      const mainKey = `${(localized.title || '').toLowerCase()}|${localized.episode || ''}`;
+      const titles = [obj.title, localized.title].map(title => title.toLowerCase());
       const picked = S.recentDone.filter(r => {
         if (!r || !r.title) return false;
-        if (mainUrl && r.url && r.url === mainUrl) return false;
-        return `${r.title.toLowerCase()}|${r.episode || ''}` !== mainKey;
+        if ((r.episode || '') !== (localized.episode || '')) return true;
+        return !(mainUrl && r.url === mainUrl) && !titles.includes(r.title.toLowerCase());
       }).slice(0, 2);
       if (picked.length) {
         const locRecent = await Promise.all(picked.map(x => enrichLocalization(x).catch(() => x)));
         localized.recent = locRecent.map(x => ({
           title: x.title,
           episode: x.episode || null,
+          episodeTitle: x.episodeTitle || null,
           poster: x.poster || null,
           url: x.url || null,
           watchedAt: x.watchedAt || null,
@@ -929,6 +930,7 @@ export default async function handler(req, res) {
       season: x.season ?? null,
       number: x.number ?? null,
       episode: x.episode || null,
+      episodeTitle: x.episodeTitle || null,
       sid: x.sid || null,
       imdbId: x.imdbId || null,
       tmdbId: x.tmdbId || null,
@@ -966,6 +968,10 @@ export default async function handler(req, res) {
   let addonLive = null;
   try {
     const [rawLive, st, last, bl, nuvioCurRaw, nuvioHistRaw, actsRaw] = (await rcmd(['GET', 'hub:simkl:live'], ['GET', 'hub:simkl:state'], ['GET', 'hub:simkl:last'], ['GET', 'hub:simkl:blocked'], ['GET', 'hub:nuvio:cur'], ['GET', 'hub:nuvio:hist'], ['GET', 'hub:simkl:acts'])) || [];
+    const sharedState = jparse(st);
+    if (Array.isArray(sharedState?.recentDone) && (!S.loaded || sharedState.rebuiltAt > S.rebuiltAt)) {
+      S.recentDone = sharedState.recentDone;
+    }
     const redisLive = hydratePushedLive(jparse(rawLive) || S.pushedLive);
     if (redisLive) {
       diag.picked = 'redis-live-push';
@@ -1000,7 +1006,7 @@ export default async function handler(req, res) {
 
     if (!S.loaded || req.query?.force === '1') {
       S.loaded = true;
-      const state = jparse(st);
+      const state = sharedState;
       if (state) Object.assign(S, { sig: state.sig || '', paused: state.paused || null, pausedList: state.pausedList || [], lastDone: state.lastDone || null, prevPaused: state.prevPaused || null,
         recentDone: state.recentDone || [], live: state.live || null });
       if (!S.out || req.query?.force === '1') S.out = jparse(last);
@@ -1010,7 +1016,6 @@ export default async function handler(req, res) {
     }
     const savedLast = jparse(last);
     if (savedLast?.title && ts(savedLast.watchedAt) > ts(S.out?.watchedAt)) S.out = savedLast;
-    const sharedState = jparse(st);
     if (sharedState && Number(sharedState.rebuiltAt || 0) > Number(S.rebuiltAt || 0)) {
       Object.assign(S, { sig: sharedState.sig || '', paused: sharedState.paused || null, pausedList: sharedState.pausedList || [], lastDone: sharedState.lastDone || null,
         prevPaused: sharedState.prevPaused || null, recentDone: sharedState.recentDone || [], live: sharedState.live || null, rebuiltAt: sharedState.rebuiltAt });
