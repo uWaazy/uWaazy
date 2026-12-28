@@ -35,17 +35,48 @@ for (const [name, changes, accepted] of [
   });
 }
 
-for (const [name, patch] of [
-  ['not embeddable', { status: { embeddable: false, privacyStatus: 'public' } }],
+for (const [name, patch, externalOnly] of [
+  ['not embeddable', { status: { embeddable: false, privacyStatus: 'public' } }, 'embed'],
+  ['age restricted', { contentDetails: { duration: 'PT1M36S', contentRating: { ytRating: 'ytAgeRestricted' } } }, 'age'],
   ['private', { status: { embeddable: true, privacyStatus: 'private' } }],
   ['wrong duration', { contentDetails: { duration: 'PT34S' } }]
 ]) {
   test(name, async () => {
     const result = await officialVideos(track, track.name, [candidate], async url =>
       ({ items: new URL(url).pathname.endsWith('/videos') ? [{ ...metadata, ...patch }] : [] }));
-    assert.deepEqual(result, []);
+    assert.deepEqual(result, externalOnly ? [{ ...candidate, externalOnly }] : []);
   });
 }
+
+test('Pot Of Gold matches VEVO and credited guests without accepting another performer', async () => {
+  const song = { name: 'Pot Of Gold', durationMs: 201093, artists: [{ name: 'Chris Brown' }, { name: 'The Game' }] };
+  const item = { ...metadata, contentDetails: { duration: 'PT3M39S' },
+    snippet: { ...metadata.snippet, channelTitle: 'TheGameVEVO', title: 'Game - Pot Of Gold ft. Chris Brown',
+      description: 'Album promotion\nMusic video by The Game performing Pot Of Gold.' } };
+  for (const [title, channelTitle, accepted] of [
+    [item.snippet.title, 'TheGameVEVO', true],
+    ['Game - Pot Of Gold ft. Unknown', 'TheGameVEVO', false],
+    ['Akon - Pot Of Gold (Official Video)', 'AkonVEVO', false],
+    ['The Game feat. Chris Brown - Pot Of Gold (Official Music Video) HD', 'TheGameVEVO', true]
+  ]) {
+    const result = await officialVideos(song, song.name, [], async url =>
+      ({ items: new URL(url).pathname.endsWith('/search') ? [{ id: { videoId: candidate.id } }] :
+        [{ ...item, snippet: { ...item.snippet, title, channelTitle } }] }));
+    assert.equal(result.length, Number(accepted));
+  }
+});
+
+test('search another official version when the community choice requires sign-in', async () => {
+  const alternate = { ...metadata, id: '12345678901', snippet: { ...metadata.snippet,
+    title: 'Test Artist - Test Song (Clean Version) (Official Video)' } };
+  const restricted = { ...metadata, contentDetails: { duration: 'PT1M36S', contentRating: { ytRating: 'ytAgeRestricted' } } };
+  const result = await officialVideos(track, track.name, [candidate], async url => {
+    const request = new URL(url);
+    if (request.pathname.endsWith('/search')) return { items: [{ id: { videoId: alternate.id } }] };
+    return { items: [request.searchParams.get('id') === candidate.id ? restricted : alternate] };
+  });
+  assert.deepEqual(result, [{ id: alternate.id, start: 0, skips: [] }, { ...candidate, externalOnly: 'age' }]);
+});
 
 test('prefer an explicitly labeled video over a match from the description', async () => {
   const alternate = { ...candidate, id: '12345678901' };
