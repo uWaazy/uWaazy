@@ -33,7 +33,10 @@ body.no-bg .bgfx{display:none!important}
   filter:blur(52px) saturate(1.4) brightness(.62);will-change:transform,opacity;animation:bgdrift 34s ease-in-out infinite alternate}
 .bgl.on{opacity:1}
 .bg-yt-wrap{position:absolute;inset:0;overflow:hidden;opacity:0;transition:opacity .45s;pointer-events:none;background:#000}
-.bg-yt-wrap.on{opacity:.72;filter:blur(var(--clip-blur,2px))}
+.bg-yt-wrap.on{opacity:1;filter:blur(var(--clip-blur,2px))}
+.bgfx:has(.bg-yt-wrap.on)::after{background:radial-gradient(ellipse at center,transparent 20%,#0004)}
+body:has(.bg-yt-wrap.on) .hub{--card:rgba(9,9,9,.43);--card2:rgba(8,8,8,.34);--line:#ffffff30;--muted:#dedede;--text:#fff;color:var(--text);text-shadow:0 1px 4px #000b;backdrop-filter:blur(5px);box-shadow:0 16px 55px #0003}
+body:has(.bg-yt-wrap.on) .hub :is(.mini,.st-pill,.tabs){background:var(--card2)}
 .bg-yt-wrap iframe{position:absolute;left:50%;top:50%;width:max(100vw,177.78vh);height:max(100vh,56.25vw);transform:translate(-50%,-50%);border:0;pointer-events:none}
 .video-tools{display:flex;align-items:center;flex-wrap:wrap;justify-content:flex-end;gap:6px;font-size:12px;color:var(--text)}
 .video-tools button,.video-tools label{display:flex;align-items:center;gap:6px;border:1px solid var(--line);border-radius:99px;background:#10131ce6;color:inherit;padding:6px 10px;font:inherit;font-weight:600;min-height:34px}
@@ -44,10 +47,17 @@ body.no-bg .bgfx{display:none!important}
 .lbl:has(.video-tools){flex-wrap:wrap;gap:6px}
 .video-tools button[hidden]{display:none}
 .no-bg .video-tools,.video-tools[hidden]{display:none}
-.video-only .video-tools{position:fixed;right:12px;left:12px;top:max(12px,env(safe-area-inset-top));z-index:5}
-body.video-only{overflow:hidden}
-.video-only .hub{visibility:hidden}
-.video-only .track-copy{position:fixed;bottom:max(18px,env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);z-index:5;width:min(440px,calc(100vw - 28px));padding:14px 20px;border:1px solid #ffffff26;border-radius:18px;background:#090c13d9;box-shadow:0 6px 26px #0004;gap:3px}
+html:has(body.video-only){overflow:hidden}
+.hub{transition:transform .46s cubic-bezier(.22,.8,.22,1),visibility 0s,background-color .3s}
+.video-only .hub{transform:translateY(max(100%,100dvh));visibility:hidden;transition:transform .4s cubic-bezier(.55,0,.8,.35),visibility 0s .4s}
+#clip-dock{position:fixed;z-index:5;bottom:0;left:50%;width:min(620px,calc(100vw - 24px));transform:translate(-50%,100%);visibility:hidden;display:flex;align-items:center;gap:14px;padding:23px 18px max(14px,env(safe-area-inset-bottom));border:1px solid #fff3;border-bottom:none;border-radius:22px 22px 0 0;background:#09090991;backdrop-filter:blur(12px);box-shadow:0 -6px 30px #0002;color:#fff;--muted:#eee}
+.video-only #clip-dock{visibility:visible;transform:translate(-50%,0);transition:transform .34s .18s cubic-bezier(.22,.8,.22,1)}
+#clip-dock .video-tools{justify-content:center}
+#clip-dock #focus-video{position:absolute;top:0;left:50%;transform:translate(-50%,-50%);width:68px;height:32px;justify-content:center;background:#161616ef;border-color:#ffffff47;font-size:0;padding:0;gap:0}
+#clip-dock #focus-video::before{content:"";width:10px;height:10px;border-top:2px solid currentColor;border-left:2px solid currentColor;transform:translateY(3px) rotate(45deg)}
+#clip-dock .track-copy{gap:3px}
+@media(max-width:560px){#clip-dock{flex-direction:column;gap:9px;padding-inline:14px}#clip-dock .track-copy{width:100%}}
+@media(prefers-reduced-motion:reduce){body .hub,body.video-only .hub,body.video-only #clip-dock{transition:none}}
 .video-only .track-copy .track-state{color:var(--live)}
 .video-only .track-copy .eq{display:inline-flex}
 .video-only .track-copy .track-title{font-size:21px}
@@ -57,8 +67,6 @@ body.video-only{overflow:hidden}
 .video-tools button:disabled{opacity:.55;cursor:default}
 .video-tools[data-retry] label,.video-tools[data-retry] #clip-audio{display:none}
 .video-only .bgfx::after{display:none}
-.video-only .bg-yt-wrap.on{opacity:1}
-.video-only .bg-yt-wrap iframe{width:100vw;height:100vh}
 .bgfx:has(.bg-yt-wrap.on) .bgl{animation-play-state:paused}
 @media(prefers-reduced-motion:reduce){.bg-yt-wrap{transition:none}}
 #bg2{animation-duration:41s;animation-direction:alternate-reverse}
@@ -324,6 +332,7 @@ canvas{display:block;width:100%;height:auto;image-rendering:pixelated;touch-acti
 </head>
 <body>
 <div class="bgfx" aria-hidden="true"><div class="bgl" id="bg1"></div><div class="bgl" id="bg2"></div></div>
+<div id="clip-dock"></div>
 <main class="hub">
   <header class="head">
     <div class="who">
@@ -727,7 +736,6 @@ const musicLive=()=>Date.now()-NP.lastLive<45e3;
 const npNum=k=>{const v=parseFloat(Q.get(k));return isNaN(v)?null:v};
 const yt = { wrap: null, player: null, ready: false, id: null, timing: null, failed: new Set(), timer: 0, apiPromise: null };
 const background = document.querySelector('.bgfx');
-const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
 
 function loadYtApi() {
   if (window.YT?.Player) return Promise.resolve(window.YT);
@@ -792,6 +800,7 @@ function syncYt() {
 function offerClip(timing, label, reason) {
   yt.retry = timing;
   yt.blocked = true;
+  yt.wrap?.classList.remove('on');
   clearTimeout(yt.timeout);
   focusVideo(false);
   videoTools.hidden = false;
@@ -802,11 +811,6 @@ function offerClip(timing, label, reason) {
 function setYtClip(timing, manual = false) {
   if (!timing || !/^[\w-]{11}$/.test(timing.id)) { clearYt(); return false; }
   if (!manual && yt.retry?.id === timing.id) return false;
-  if (!manual && reducedMotion.matches && yt.id !== timing.id) {
-    clearYt();
-    offerClip(timing, 'startClip', 'reduced-motion');
-    return false;
-  }
   yt.retry = null;
   yt.blocked = false;
   delete videoTools.dataset.retry;
@@ -863,7 +867,7 @@ function setYtClip(timing, manual = false) {
       videoId: targetId,
       host: 'https://www.youtube-nocookie.com',
       playerVars: {
-        autoplay: 0,
+        autoplay: 1,
         mute: 1,
         controls: 0,
         disablekb: 1,
@@ -892,6 +896,7 @@ function setYtClip(timing, manual = false) {
         onStateChange: e => {
           if (yt.wrap !== wrap) return;
           if (e.data === 0) return fail('ended');
+          if (e.data === 2 || e.data === -1) yt.wrap.classList.remove('on');
           if (e.data === 1) {
             clearTimeout(yt.timeout);
             yt.retry = null;
@@ -932,14 +937,15 @@ $('clip-blur').oninput = event => {
 };
 function focusVideo(active) {
   if (document.body.classList.contains('video-only') === active) return;
-  (active ? document.body : toolsHome).append(videoTools);
-  (active ? document.body : trackHome).append(trackCopy);
+  if (active) $('clip-dock').append(trackCopy, videoTools);
+  else {
+    trackHome.append(trackCopy);
+    toolsHome.append(videoTools);
+  }
   document.body.classList.toggle('video-only', active);
   document.querySelector('.hub').inert = active;
   $('focus-video').textContent = T(active ? 'restoreHub' : 'focusVideo');
   $('focus-video').focus({ preventScroll: true });
-  if (active) document.documentElement.requestFullscreen?.().catch(() => {});
-  else if (document.fullscreenElement === document.documentElement) document.exitFullscreen().catch(() => {});
 }
 $('focus-video').onclick = () => {
   if (yt.retry) {
@@ -948,9 +954,6 @@ $('focus-video').onclick = () => {
   }
   focusVideo(!document.body.classList.contains('video-only'));
 };
-document.addEventListener('fullscreenchange', () => {
-  if (!document.fullscreenElement) focusVideo(false);
-});
 document.addEventListener('keydown', event => {
   if (event.key === 'Escape') focusVideo(false);
 });
@@ -972,7 +975,6 @@ function clipPosition(seconds, timing) {
 }
 
 document.addEventListener('visibilitychange', syncYt);
-reducedMotion.addEventListener('change', renderTrack);
 function clearNp(){document.querySelectorAll('#track-art .ta-np').forEach(o=>o.remove());clearYt();NP.busy=false}
 (function(){
   if(NP.mode==='lastfm'){NP.off=true;return}
