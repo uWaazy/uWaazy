@@ -468,19 +468,29 @@ async function getStatsfmRecent() {
 
 const sameText = (a, b) => Boolean(a && b) && a.trim().normalize().toLowerCase() === b.trim().normalize().toLowerCase();
 
+const stripFeat = s => String(s || '').replace(/\s*[\(\[]\s*(?:feat|ft|with)\.?\s+[^\)\]]+[\)\]]/gi, '').replace(/\s*-\s*remaster(?:ed)?(?:\s+\d{4})?/gi, '').trim();
+
 async function communityTimings(track) {
   const artist = track.artists?.[0]?.name;
   if (!artist || !track.name) return [];
   const key = JSON.stringify([artist, track.name, track.durationMs]);
   return withCache('timings:' + key, 30 * 60e3, async () => {
-    const params = new URLSearchParams({ q: `artist:"${artist}" track:"${track.name}"`, limit: 10 });
-    const results = await fetchJson('https://api.deezer.com/search?' + params, 3000);
-    const matches = (results.data || []).filter(row =>
-      sameText(row.title, track.name) && sameText(row.artist?.name, artist) &&
-      Math.abs(row.duration * 1000 - track.durationMs) < 2500 && /^[A-Z]{2}[A-Z0-9]{3}\d{7}$/.test(row.isrc)
-    );
-    if (new Set(matches.map(row => row.isrc)).size !== 1) return [];
-    const query = new URLSearchParams({ isrc: matches[0].isrc });
+    const cleanTitle = stripFeat(track.name);
+    let matches = [];
+    for (const qTitle of [...new Set([track.name, cleanTitle].filter(Boolean))]) {
+      const params = new URLSearchParams({ q: `artist:"${artist}" track:"${qTitle}"`, limit: 10 });
+      const results = await fetchJson('https://api.deezer.com/search?' + params, 3000);
+      matches = (results.data || []).filter(row =>
+        (sameText(row.title, track.name) || sameText(stripFeat(row.title), cleanTitle)) &&
+        sameText(row.artist?.name, artist) &&
+        Math.abs(row.duration * 1000 - track.durationMs) < 3000 &&
+        /^[A-Z]{2}[A-Z0-9]{3}\d{7}$/.test(row.isrc)
+      );
+      if (matches.length) break;
+    }
+    if (!matches.length) return [];
+    const isrc = matches[0].isrc;
+    const query = new URLSearchParams({ isrc });
     const spotifyId = track.externalIds?.spotify?.[0];
     if (spotifyId) query.set('trackId', spotifyId);
     const result = await fetchJson('https://ivlis.kr/ivLyrics/openvideo/community?' + query, 3000);
