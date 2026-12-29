@@ -70,6 +70,8 @@ test('Day N Nite matches the artist original without the subtitle, excluding the
 
 for (const [name, changes, accepted] of [
   ['official', {}, true],
+  ['official HD', { title: 'Test Artist - Test Song (Official HD Video)' }, true],
+  ['official 4K', { title: 'Test Artist - Test Song (Official 4K Music Video)' }, true],
   ['description', { title: 'Test Artist - Test Song', description: 'The official music video for Test Song by Test Artist' }, true],
   ['unmarked', { title: 'Test Artist - Test Song' }, false],
   ['album art with video link', { title: 'Test Artist - Test Song', description: 'Watch the official music video for Test Song' }, false],
