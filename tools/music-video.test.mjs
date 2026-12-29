@@ -39,7 +39,7 @@ for (const [name, patch, externalOnly] of [
   ['not embeddable', { status: { embeddable: false, privacyStatus: 'public' } }, 'embed'],
   ['age restricted', { contentDetails: { duration: 'PT1M36S', contentRating: { ytRating: 'ytAgeRestricted' } } }, 'age'],
   ['private', { status: { embeddable: true, privacyStatus: 'private' } }],
-  ['wrong duration', { contentDetails: { duration: 'PT34S' } }]
+  ['short teaser', { snippet: { ...metadata.snippet, title: 'Test Artist - Test Song (Official Video Teaser)' }, contentDetails: { duration: 'PT34S' } }]
 ]) {
   test(name, async () => {
     const result = await officialVideos(track, track.name, [candidate], async url =>
@@ -47,6 +47,36 @@ for (const [name, patch, externalOnly] of [
     assert.deepEqual(result, externalOnly ? [{ ...candidate, externalOnly }] : []);
   });
 }
+
+test('Unforgettable accepts shorter and longer official edits but rejects unrelated channels', async () => {
+  const song = { name: 'Unforgettable', durationMs: 233902, artists: [{ name: 'French Montana' }, { name: 'Swae Lee' }] };
+  const video = { id: 'CTFtOOh47oo', start: 0, skips: [] };
+  for (const [channelTitle, duration, accepted] of [
+    ['FrenchMontanaVEVO', 'PT4M47S', true],
+    ['FrenchMontanaVEVO', 'PT8M', true],
+    ['FrenchMontanaVEVO', 'PT2M40S', true],
+    ['Other', 'PT4M47S', false]
+  ]) {
+    const item = { ...metadata, id: video.id, contentDetails: { duration },
+      snippet: { categoryId: '10', channelTitle, title: 'French Montana - Unforgettable ft. Swae Lee',
+        description: 'Official Video for “Unforgettable” by French Montana feat. Swae Lee' } };
+    for (const candidates of [[video], []]) {
+      const result = await officialVideos(song, song.name, candidates, async url =>
+        ({ items: new URL(url).pathname.endsWith('/search') ? [{ id: { videoId: video.id } }] : [item] }));
+      assert.deepEqual(result, accepted ? [video] : []);
+    }
+  }
+});
+
+test('duration breaks search ties without reordering community suggestions', async () => {
+  const longer = { ...candidate, id: '12345678901' };
+  const lookup = async url => ({ items: new URL(url).pathname.endsWith('/search')
+    ? [longer, candidate].map(v => ({ id: { videoId: v.id } }))
+    : [{ ...metadata, id: longer.id, contentDetails: { duration: 'PT4M' } }, metadata] });
+  const searched = await officialVideos(track, track.name, [], lookup);
+  assert.deepEqual(searched.map(v => v.id), [candidate.id, longer.id]);
+  assert.deepEqual(await officialVideos(track, track.name, [longer, candidate], lookup), [longer, candidate]);
+});
 
 test('Pot Of Gold matches VEVO and credited guests without accepting another performer', async () => {
   const song = { name: 'Pot Of Gold', durationMs: 201093, artists: [{ name: 'Chris Brown' }, { name: 'The Game' }] };

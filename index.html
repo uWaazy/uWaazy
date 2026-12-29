@@ -1487,6 +1487,7 @@ function initTexts(){
 let playbackRevision=0;
 let playbackGeneration=0;
 let nextDetailsAt=0;
+let retryClip=false;
 async function refreshTrackDetails(generation, key, initial, stopped){
   try{
     const route=initial?'/api/music?clip=1':'/api/music?recent=1&sync=1';
@@ -1503,7 +1504,7 @@ async function refreshTrackDetails(generation, key, initial, stopped){
     if(!active || !song || NP.key!==key)return;
     if(song.spotifyId && active.spotifyId ? song.spotifyId!==active.spotifyId :
        song.title!==active.title || song.artist!==active.artist)return;
-    if(Array.isArray(song.timings))active.timings=song.timings;
+    if(song.timings?.length)active.timings=song.timings;
     if(lf.trackInfo)NP.lf.trackInfo=lf.trackInfo;
     renderTrack();
   }catch{}
@@ -1607,8 +1608,10 @@ async function refreshLastfmPlayback(first=null){
     }
     if(oldKey!==NP.key || Date.now()>=nextDetailsAt){
       const initial=Boolean(NP.key && initialPlayback && (oldKey!==NP.key || !nextDetailsAt));
-      nextDetailsAt=Date.now()+(initial?12000:30000);
-      refreshTrackDetails(++playbackGeneration,NP.key,initial,data.stopped);
+      const clipOnly=initial || (retryClip && NP.key && !NP.lf?.current?.timings?.length);
+      retryClip=initial;
+      nextDetailsAt=Date.now()+(clipOnly?12000:30000);
+      refreshTrackDetails(++playbackGeneration,NP.key,clipOnly,data.stopped);
     }
   }catch{
     if(!musicLive())renderTrack();
