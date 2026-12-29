@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { waitUntil } from '@vercel/functions';
-import musicHandler, { getHubPlayback, getStatsfmRecent } from './music.js';
+import { getHubPlayback, getStatsfmRecent, getLastfm, getStatsfm } from './music.js';
 import { rcmd } from '../lib/redis.js';
 import simklHandler from './simkl.js';
 import activityHandler from './activity.js';
@@ -78,25 +78,59 @@ async function endpoint(handler, query, timeout) {
   return response?.ok && !response.data?.error ? response.data : {};
 }
 
-let summaryJob;
-let summary;
-const rankingKey = 'hub:profile:rankings:v1';
-async function musicSummary(fresh) {
-  const recent = summary && Date.now() - summary.at < 60000 ? summary.data : null;
-  const backup = recent || bounded(rcmd(['GET', rankingKey]).then(rows => JSON.parse(rows?.[0] || 'null')), 900);
-  if (!summaryJob) {
-    summaryJob = runInternal(musicHandler).then(result => {
-      const { lastfm, statsfm } = result.data || {};
-      if (!result.ok || lastfm?.error || statsfm?.error) return null;
-      const data = { lastfm: { slides: lastfm?.slides?.slice(0, 3), provider: lastfm?.provider },
-        statsfm: { slides: statsfm?.slides?.slice(0, 3) } };
-      summary = { at: Date.now(), data };
-      if (!recent || fresh) waitUntil(rcmd(['SET', rankingKey, JSON.stringify(data), 'EX', 900]));
-      return result.data;
-    }).finally(() => { summaryJob = null; });
-    waitUntil(summaryJob.catch(() => {}));
+const profileKeys = ['lastfm', 'statsfm', 'track'];
+const profileCache = new Map();
+const profileKey = name => 'hub:profile:v2:' + name;
+function remember(name, data) {
+  const ttl = name === 'track' ? 86400 : 21600;
+  const previous = profileCache.get(name);
+  const json = JSON.stringify(data);
+  if (previous?.json === json && Date.now() - previous.at < 300000) return;
+  profileCache.set(name, { data, json, at: Date.now(), ttl });
+  waitUntil(rcmd(['SET', profileKey(name), json, 'EX', ttl]));
+}
+
+async function profileBackup() {
+  const backup = {};
+  const missing = [];
+  for (const name of profileKeys) {
+    const hit = profileCache.get(name);
+    if (hit && Date.now() - hit.at < hit.ttl * 1000) backup[name] = hit.data;
+    else missing.push(name);
   }
-  return await bounded(summaryJob, fresh ? 4000 : 1500) || await backup || {};
+  if (!missing.length) return backup;
+  const rows = await bounded(rcmd(...missing.map(name => ['GET', profileKey(name)])), 1600);
+  missing.forEach((name, i) => {
+    try { if (rows?.[i]) backup[name] = JSON.parse(rows[i]); } catch {}
+  });
+  return backup;
+}
+
+const rankingJobs = new Map();
+function ranking(name, load) {
+  if (rankingJobs.has(name)) return rankingJobs.get(name);
+  const job = load().then(data => {
+    if (data?.slides?.length) remember(name, { provider: data.provider, slides: data.slides.slice(0, 3) });
+    return data;
+  }).catch(() => null).finally(() => rankingJobs.delete(name));
+  rankingJobs.set(name, job);
+  waitUntil(job);
+  return job;
+}
+
+async function musicSummary(fresh) {
+  const started = Date.now();
+  const lf = ranking('lastfm', getLastfm);
+  const sf = ranking('statsfm', getStatsfm);
+  const backup = await profileBackup();
+  async function resolve(name, job) {
+    const saved = backup[name];
+    const budget = fresh ? 5500 : saved?.slides?.length ? 1500 : 3800;
+    const data = await bounded(job, Math.max(0, budget - (Date.now() - started)));
+    return data?.slides?.length || !saved ? data : { ...data, ...saved };
+  }
+  const [lastfm, statsfm] = await Promise.all([resolve('lastfm', lf), resolve('statsfm', sf)]);
+  return { lastfm, statsfm, lastTrack: backup.track };
 }
 
 async function liveMusic(timeout) {
@@ -434,14 +468,19 @@ async function renderSvg(lang, { fresh = false, theme = 'dark' } = {}) {
     endpoint(simklHandler, { lang }, timeout),
     endpoint(activityHandler, {}, timeout),
     fetchGithubSummary(),
-    bounded(live.then(p => p?.current ? null : getStatsfmRecent()), timeout)
+    bounded(live.then(p => p?.current ? null : getStatsfmRecent()), 3100)
   ]);
 
   const lf = music?.lastfm || {};
   const sf = music?.statsfm || {};
   const unavailable = pt ? 'Indisponível' : 'Unavailable';
-  const active = playback?.current || (!playback?.stopped && lf.live ? lf.current : null);
-  const track = active || recent?.lastTrack || lf.lastTrack || { title: unavailable, artist: '' };
+  const active = playback?.current || (!playback?.stopped && (recent?.current || (lf.live && lf.current))) || null;
+  const latest = active || recent?.lastTrack || lf.lastTrack;
+  if (latest?.title) {
+    const { title, artist, image } = latest;
+    remember('track', { title, artist, image });
+  }
+  const track = latest?.title ? latest : music.lastTrack || { title: unavailable, artist: '' };
   const same = track.title === lf.current?.title && track.artist === lf.current?.artist;
   const ti = same ? lf.trackInfo : null;
   const trackImgUrl = track.image || ti?.image || '';

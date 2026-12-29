@@ -65,6 +65,7 @@ body.no-bg .bgfx{display:none!important}
 .bgl.on{opacity:1}
 .bg-yt-wrap{position:absolute;inset:0;overflow:hidden;opacity:0;transition:opacity .45s;pointer-events:none;background:#000}
 .bg-yt-wrap.on{opacity:1;filter:blur(var(--clip-blur,6px))}
+.video-only .bg-yt-wrap.on{filter:blur(0px)}
 .bgfx:has(.bg-yt-wrap.on)::after{background:radial-gradient(ellipse at center,transparent 20%,#0004)}
 body:has(.bg-yt-wrap.on) .hub{--card:rgba(9,9,9,.43);--card2:rgba(8,8,8,.34);--line:#ffffff30;--muted:#dedede;--text:#fff;color:var(--text);text-shadow:0 1px 4px #000b;backdrop-filter:blur(5px);box-shadow:0 16px 55px #0003}
 body:has(.bg-yt-wrap.on) .hub :is(.mini,.st-pill,.tabs){background:var(--card2)}
@@ -110,7 +111,8 @@ html:has(body.video-only){overflow:hidden}
 #clip-dock .clip-controls input{appearance:none;width:100%;min-width:0;height:24px;outline-offset:2px;background:linear-gradient(to right,var(--live),var(--cyan)) left center/var(--fill,30%) 4px no-repeat,linear-gradient(#fff3,#fff3) left center/100% 4px no-repeat}
 #clip-dock .clip-controls input::-webkit-slider-thumb{appearance:none;width:12px;height:12px;background:white;border-radius:50%;box-shadow:0 1px 5px #0006}
 #clip-dock .clip-controls input::-moz-range-thumb{width:12px;height:12px;border:0;background:white;border-radius:50%;box-shadow:0 1px 5px #0006}
-#clip-dock #clip-audio{background:#ffffff10;border-color:#fff3;color:#fffc}
+#clip-dock .clip-controls .blur-control{display:none}
+#clip-dock #clip-audio{grid-row:1;background:#ffffff10;border-color:#fff3;color:#fffc}
 #clip-dock #clip-audio[aria-pressed=true]{background:#34d3991c;color:var(--live);border-color:#34d39955}
 #clip-dock #clip-audio:hover{background:#fff2;border-color:#fffa;color:white}
 @media(max-width:600px){
@@ -476,7 +478,7 @@ canvas{display:block;width:100%;height:auto;image-rendering:pixelated;touch-acti
         <a id="watch-external" hidden target="_blank" rel="noopener noreferrer"></a>
         <div class="video-tools" id="video-tools" hidden>
           <div class="clip-controls">
-            <label><span data-i18n="clipBlur"></span><input type="range" id="clip-blur" min="0" max="100" value="30"><output for="clip-blur" id="clip-blur-value">30%</output></label>
+            <label class="blur-control"><span data-i18n="clipBlur"></span><input type="range" id="clip-blur" min="0" max="100" value="30"><output for="clip-blur" id="clip-blur-value">30%</output></label>
             <label><span data-i18n="clipVolume"></span><input type="range" id="clip-volume" min="0" max="7" step="1" value="2" aria-valuetext="30%"><output for="clip-volume" id="clip-volume-value">30%</output></label>
             <button type="button" id="clip-audio" aria-pressed="false">
               <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -1098,6 +1100,7 @@ function focusVideo(active) {
     toolsHome.append(videoTools);
   }
   document.body.classList.toggle('video-only', active);
+  $('clip-blur').disabled = active;
   document.querySelector('.hub').inert = active;
   $('focus-video').textContent = T(active ? 'restoreHub' : 'focusVideo');
   $('focus-video').focus({ preventScroll: true });

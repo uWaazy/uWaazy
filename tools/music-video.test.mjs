@@ -100,6 +100,23 @@ test('unmarked clips require community evidence or video credits on the artist c
   }
 });
 
+test('artist promos and incomplete community credits', async () => {
+  for (const [artist, title, label, community, accepted] of [
+    ['BigXthaPlug', 'Mmhmm', 'BigXthaPlug - Mmhmm (Official Music Video) | BETTER OVER TIME OUT NOW', true, true],
+    ['BigXthaPlug', 'Mmhmm', 'BigXthaPlug - Mmhmm (Official Visualizer) | ALBUM OUT NOW', true, false],
+    ['Jeezy', 'Soul Survivor', 'Jeezy - Soul Survivor ft. Akon', true, true],
+    ['Jeezy', 'Soul Survivor', 'Jeezy - Soul Survivor ft. Akon', false, false],
+    ['Jeezy', 'Soul Survivor', 'Jeezy - Soul Survivor ft. Akon (Audio)', true, false],
+    ['Jeezy', 'Soul Survivor', 'Other - Soul Survivor ft. Akon', true, false]
+  ]) {
+    const item = { ...metadata, snippet: { ...metadata.snippet, channelTitle: artist + 'VEVO', title: label } };
+    const song = { ...track, artists: [{ name: artist }] };
+    const result = await officialVideos(song, title, [candidate], async url =>
+      ({ items: new URL(url).pathname.endsWith('/videos') ? [item] : [] }), new Set(community ? [candidate.id] : []));
+    assert.equal(result.length, Number(accepted), label);
+  }
+});
+
 test('duration breaks search ties without reordering community suggestions', async () => {
   const longer = { ...candidate, id: '12345678901' };
   const lookup = async url => ({ items: new URL(url).pathname.endsWith('/search')

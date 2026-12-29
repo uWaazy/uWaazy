@@ -30,7 +30,8 @@ test('position excludes rankings and video lookups, coalesces requests and updat
 test('profile refresh gets new playback without embedding a player', async t => {
   const { default: render } = await import('../api/readme.js');
   t.mock.timers.enable({ apis: ['Date'], now: 1800000000000 });
-  t.mock.method(globalThis, 'fetch', async url => new URL(url).pathname.endsWith('/current') ? stats() : Response.json({}));
+  let available = true;
+  t.mock.method(globalThis, 'fetch', async url => available && new URL(url).pathname.endsWith('/current') ? stats() : Response.json({}));
   const profile = () => render({ method: 'GET', query: {} }, {
     setHeader() {}, status() { return this; }, send(svg) { return svg; }
   });
@@ -43,6 +44,12 @@ test('profile refresh gets new playback without embedding a player', async t => 
   const second = await profile();
   assert.match(second, /Second/);
   assert.doesNotMatch(second, /A &amp; B/);
+  available = false;
+  t.mock.timers.tick(2500);
+  const offline = await profile();
+  assert.match(offline, /Second/);
+  assert.match(offline, /ÚLTIMA MÚSICA/);
+  assert.doesNotMatch(offline, /OUVINDO AGORA/);
 });
 
 test('Spotify changes, seek, stop and rate limit fallback', async t => {
