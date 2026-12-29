@@ -1690,8 +1690,14 @@ async function refreshLastfmPlayback(first=null){
 }
 
 const DEMO_W={live:false,title:'Dragon Ball Super: Beerus',type:'anime',episode:'S01E04',episodeTitle:'The God of Saiyans',watchedAt:new Date(Date.now()-4*36e5).toISOString(),runtimeMin:25,poster:null,url:'https://simkl.com/8094166/dashboard/'};
-let tick;
+let tick, watchExpiry;
 function renderWatch(w){
+  clearTimeout(watchExpiry);
+  if(w?.live){
+    const remaining=Math.min(45000,(w.liveUntil || Infinity)-Date.now());
+    if(remaining<=0)w={...w,live:false,paused:false};
+    else watchExpiry=setTimeout(()=>renderWatch({...w,live:false,paused:false}),remaining);
+  }
   clearInterval(tick);const pill=$('w-pill'),bar=$('w-bar'),wMore=$('w-more');
   if(wMore)wMore.innerHTML='';
   $('w-history').hidden=true;

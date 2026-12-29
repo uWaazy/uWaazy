@@ -56,7 +56,8 @@ async function record(info, kind) {
   const cur = jparse(curRaw);
   let hist = jparse(histRaw) || [];
   if (cur && cur.key === info.key && !cur.endedAt && !cur.paused && now - cur.at < SAME_ITEM_MS) {
-    const reopened = kind === 'subtitles' && now - (cur.seen || cur.at) > 60e3;
+    if (kind === 'stream' && cur.kind === 'subtitles') return;
+    const reopened = kind === 'subtitles' && (cur.kind !== 'subtitles' || now - (cur.seen || cur.at) >= 120e3);
     await rcmd(['SET', CUR_KEY, JSON.stringify({ ...cur, at: reopened ? now : cur.at, seen: now, kind: cur.kind === 'subtitles' ? 'subtitles' : kind }), 'EX', 86400]);
     return;
   }

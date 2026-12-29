@@ -6,6 +6,7 @@ const BROWSER_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36
 const APP_NAME = 'wagner-hub';
 const APP_VERSION = '1.6';
 const LIVE_CACHE_MS = 10e3;
+const ESTIMATED_LIVE_MS = 120e3;
 const META_CACHE_MS = 6 * 36e5;
 
 const TMDB_KEY = envClean(process.env.TMDB_API_KEY || '');
@@ -312,7 +313,7 @@ function hydratePushedLive(liveObj) {
   if (!liveObj || !liveObj.title) return null;
   const startedAt = Number(liveObj.startedAt) || Date.parse(liveObj.watchedAt || 0) || Date.now();
   const pushedAt = Number(liveObj.pushedAt) || startedAt;
-  if (Date.now() - pushedAt > 180e3) return null;
+  if (Date.now() - pushedAt >= 150e3) return null;
   const runtimeMin = Number(liveObj.runtimeMin) || (liveObj.type === 'movie' ? 105 : 25);
   const totalSec = Number(liveObj.durationSec) > 0 ? Number(liveObj.durationSec) : runtimeMin * 60;
   const elapsedSec = Math.max(0, Math.round((Date.now() - startedAt) / 1000));
@@ -341,6 +342,7 @@ function hydratePushedLive(liveObj) {
     poster: liveObj.poster || null,
     i18n: liveObj.i18n || null,
     url: liveObj.url || 'https://simkl.com/8094166/dashboard/',
+    liveUntil: pushedAt + 150e3,
     source: liveObj.source || 'simkl-live-sync'
   };
 }
@@ -630,7 +632,11 @@ export default async function handler(req, res) {
         }));
       }
     }
-    if (remember && localized && localized.title) {
+    if (localized?.live && localized.liveUntil && localized.liveUntil <= Date.now()) {
+      localized.live = false;
+      localized.paused = false;
+    }
+    if (remember && localized && localized.title && !localized.live) {
       S.out = localized;
       await rcmd(['SET', 'hub:simkl:last', JSON.stringify(localized), 'EX', 7 * 86400]);
     }
@@ -767,12 +773,14 @@ export default async function handler(req, res) {
     if (cur.kind !== 'subtitles') return null;
     const now = Date.now();
     diag.nuvio = { key: cur.key, kind: cur.kind, ageSec: Math.round((now - cur.at) / 1000) };
+    const seen = Number(cur.seen || cur.at);
+    if (!Number.isFinite(seen) || seen > now || now - seen >= ESTIMATED_LIVE_MS) return null;
     const base = await nuvioItem(cur);
     if (!base) return null;
     const elapsed = (now - cur.at) / 1000;
     if (elapsed > base.durationSec) return null;
     return { ...base, live: true, paused: false, watchedAt: new Date(cur.at).toISOString(), startedAt: cur.at,
-      seenAt: cur.seen || cur.at, elapsedSec: Math.round(elapsed), progress: Math.min(99, Math.round(elapsed / base.durationSec * 100)), estimated: true };
+      seenAt: seen, liveUntil: seen + ESTIMATED_LIVE_MS, elapsedSec: Math.round(elapsed), progress: Math.min(99, Math.round(elapsed / base.durationSec * 100)), estimated: true };
   };
   const addonSession = live => {
     const imdbOf = x => x?.imdbId || x?.media?.ids?.imdb || null;
@@ -891,14 +899,14 @@ export default async function handler(req, res) {
     return null;
   };
   const present = async () => {
-    if (S.live) {
+    if (S.live && Date.now() - S.live.startedAt < ESTIMATED_LIVE_MS) {
       const c = S.live.cand;
       const base = await finalize(c, {});
       const ageSec = (Date.now() - S.live.startedAt) / 1000;
       if (ageSec >= 0 && ageSec < (base.runtimeMin + 10) * 60) {
         const progress = Math.min(99, Math.round(S.live.startProgress + ageSec / (base.runtimeMin * 60) * 100));
         diag.picked = 'inferred-live';
-        return { ...base, live: true, paused: false, watchedAt: new Date(S.live.startedAt).toISOString(), elapsedSec: Math.round(ageSec), progress, source: 'simkl-inferred' };
+        return { ...base, live: true, paused: false, liveUntil: S.live.startedAt + ESTIMATED_LIVE_MS, watchedAt: new Date(S.live.startedAt).toISOString(), elapsedSec: Math.round(ageSec), progress, source: 'simkl-inferred' };
       }
     }
     let validPaused = S.paused;
@@ -950,7 +958,7 @@ export default async function handler(req, res) {
     const fromW = !fromP && !!(W && W > known + 45e3);
     const trig = fromP ? P : W;
     diag.trigger = fromP ? 'playback' : fromW ? 'watching-list' : 'none';
-    if ((fromP || fromW) && Date.now() - trig < 3 * 3600e3) {
+    if ((fromP || fromW) && Date.now() - trig < ESTIMATED_LIVE_MS) {
       const delta = await getDelta(trig - 2 * 60e3, true);
       let cand = null, startProgress = 0;
       if (delta.length === 1 && delta[0].sid !== lastDone?.sid) {
@@ -972,7 +980,7 @@ export default async function handler(req, res) {
     if (Array.isArray(sharedState?.recentDone) && (!S.loaded || sharedState.rebuiltAt > S.rebuiltAt)) {
       S.recentDone = sharedState.recentDone;
     }
-    const redisLive = hydratePushedLive(jparse(rawLive) || S.pushedLive);
+    const redisLive = hydratePushedLive(rawLive === undefined ? S.pushedLive : jparse(rawLive));
     if (redisLive) {
       diag.picked = 'redis-live-push';
       return reply(redisLive, false);
@@ -998,7 +1006,7 @@ export default async function handler(req, res) {
     }
 
     if (!token) {
-      if (addonLive) { diag.picked = 'nuvio-addon-live'; return reply(addonLive, false); }
+      if (await resolveAddonLive()) return;
       const pub = await getPublicRecent();
       if (!pub) return reply({ live: false, title: null, source: 'empty-history' });
       return reply(pub, true);
@@ -1016,6 +1024,7 @@ export default async function handler(req, res) {
     }
     const savedLast = jparse(last);
     if (savedLast?.title && ts(savedLast.watchedAt) > ts(S.out?.watchedAt)) S.out = savedLast;
+    if (S.out?.live) S.out = { ...S.out, live: false, paused: false };
     if (sharedState && Number(sharedState.rebuiltAt || 0) > Number(S.rebuiltAt || 0)) {
       Object.assign(S, { sig: sharedState.sig || '', paused: sharedState.paused || null, pausedList: sharedState.pausedList || [], lastDone: sharedState.lastDone || null,
         prevPaused: sharedState.prevPaused || null, recentDone: sharedState.recentDone || [], live: sharedState.live || null, rebuiltAt: sharedState.rebuiltAt });
