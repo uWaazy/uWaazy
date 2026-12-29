@@ -1,5 +1,6 @@
 {
   "buildCommand": "node tools/build-translation.mjs",
+  "outputDirectory": ".",
   "rewrites": [
     {
       "source": "/readme.svg",
