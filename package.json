@@ -1,1 +1,1 @@
-{"name":"wagner-hub","version":"1.0.0","private":true,"type":"module","description":"W ∆ G N E R . link hub","dependencies":{"@vercel/functions":"^2.0.0"}}
+{"name":"wagner-hub","version":"1.0.0","private":true,"type":"module","description":"W ∆ G N E R . link hub","dependencies":{"@browsermt/bergamot-translator":"0.4.9","@vercel/functions":"^2.0.0","tinyld":"1.3.4"}}

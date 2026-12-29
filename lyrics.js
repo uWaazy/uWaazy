@@ -1,0 +1,141 @@
+const copy = {
+  pt: ['Traduzir para', 'Preparando tradução…', 'Tradução indisponível. Tente novamente.'],
+  en: ['Translate to', 'Preparing translation…', 'Translation unavailable. Try again.'],
+  es: ['Traducir al', 'Preparando traducción…', 'Traducción no disponible. Inténtalo de nuevo.']
+};
+
+export function lineAt(lines, ms) {
+  let lo = 0, hi = lines.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (lines[mid][0] <= ms) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo - 1;
+}
+
+function targetLanguage(lang) {
+  const override = new URLSearchParams(location.search).get('lang');
+  if (override) return lang;
+  try { if (localStorage.getItem('hub-lang')) return lang; } catch {}
+  return (navigator.languages?.[0] || navigator.language || lang).split('-')[0].toLowerCase();
+}
+
+let localEngine;
+async function translator(from, to) {
+  const options = { sourceLanguage: from, targetLanguage: to };
+  if (globalThis.Translator) {
+    try {
+      const state = await Translator.availability(options);
+      if (state === 'available' || (state !== 'unavailable' && navigator.userActivation?.isActive)) {
+        const engine = await Translator.create(options);
+        return { translate: text => engine.translate(text), destroy: () => engine.destroy() };
+      }
+    } catch {}
+  }
+  const { BatchTranslator } = await import('/assets/bergamot/translator.js');
+  localEngine ||= new BatchTranslator({ workers: 1, downloadTimeout: 45000 });
+  return { translate: async text => (await localEngine.translate({ from, to, text })).target.text };
+}
+
+export function startLyrics(lang, playback) {
+  const panel = document.getElementById('lyric-panel');
+  const original = document.getElementById('lyric-line');
+  const translated = document.getElementById('lyric-translation');
+  const toggle = document.getElementById('lyric-toggle');
+  const target = targetLanguage(lang);
+  const [label, preparing, unavailable] = copy[lang] || copy.en;
+  const name = new Intl.DisplayNames([lang], { type: 'language' }).of(target);
+  document.getElementById('lyric-target').textContent = target.toUpperCase();
+  toggle.title = label + ' ' + name;
+  toggle.setAttribute('aria-label', toggle.title);
+  translated.lang = target;
+  let session, enabled = false;
+
+  function paint(s) {
+    if (session !== s) return;
+    const text = s.lines[s.index]?.[1] || '';
+    const secondary = enabled && !toggle.hidden && (s.error || s.translations.get(text) || preparing);
+    panel.hidden = !text;
+    original.textContent = text;
+    translated.hidden = !secondary;
+    translated.textContent = secondary || '';
+    toggle.setAttribute('aria-pressed', String(enabled && !s.error));
+  }
+
+  async function translateAhead(s) {
+    if (!enabled || toggle.hidden || s.busy || s.error || !s.lines[s.index]?.[1]) return;
+    s.busy = true;
+    try {
+      s.engine ||= await translator(s.language, target);
+      while (enabled && session === s) {
+        const text = s.lines.slice(s.index, s.index + 5).map(row => row[1])
+          .find(value => value && !s.translations.has(value));
+        if (!text) break;
+        const result = await s.engine.translate(text);
+        s.translations.set(text, result.trim());
+        paint(s);
+      }
+    } catch {
+      s.error = unavailable;
+      paint(s);
+    } finally {
+      s.busy = false;
+      if (session !== s) s.engine?.destroy?.();
+    }
+  }
+
+  toggle.onclick = () => {
+    if (!session) return;
+    enabled = session.error ? true : !enabled;
+    session.error = '';
+    paint(session);
+    translateAhead(session);
+  };
+
+  async function load(s) {
+    try {
+      const response = await fetch('/api/lyrics?key=' + encodeURIComponent(s.key), {
+        cache: 'no-store', signal: AbortSignal.any([s.abort.signal, AbortSignal.timeout(9500)])
+      });
+      if (!response.ok) throw new Error('Lyrics unavailable');
+      const data = await response.json();
+      if (session !== s || data.key !== s.key || !data.lines?.length) return;
+      s.lines = data.lines;
+      s.language = data.language;
+      original.lang = data.language || '';
+      toggle.hidden = !data.language || data.language === target;
+      tick();
+    } catch {
+      if (s === session && !s.retried) {
+        s.retried = true;
+        setTimeout(() => { if (s === session) load(s); }, 4000);
+      }
+    }
+  }
+
+  function tick() {
+    if (document.hidden) return;
+    const state = playback();
+    if (state?.key !== session?.key) {
+      if (session) {
+        session.abort.abort();
+        if (!session.busy) session.engine?.destroy?.();
+      }
+      panel.hidden = true;
+      session = null;
+      if (!state) return;
+      session = { key: state.key, abort: new AbortController(), lines: [], index: -1, translations: new Map() };
+      load(session);
+    }
+    if (!session?.lines.length) return;
+    const next = lineAt(session.lines, state.position);
+    if (next === session.index) return;
+    session.index = next;
+    paint(session);
+    translateAhead(session);
+  }
+  document.addEventListener('visibilitychange', tick);
+  setInterval(tick, 150);
+  tick();
+}

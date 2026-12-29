@@ -441,6 +441,19 @@ canvas{display:block;width:100%;height:auto;image-rendering:pixelated;touch-acti
   .bv-ref{display:block;margin:8px 0 0;text-align:right;white-space:normal;align-self:auto}
 }
 @media(prefers-reduced-motion:reduce){.pill.live::before,.bgl,.ti-heart{animation:none}.bar span,.bgl{transition:none}}
+#lyric-panel{margin-top:8px;padding:10px 14px;display:flex;align-items:center;gap:12px;background:#12151a70;border:1px solid #ffffff16;border-radius:14px;color:#fff}
+#lyric-panel[hidden],#lyric-panel [hidden]{display:none}
+.lyric-copy{flex:1;min-width:0;text-align:center;overflow-wrap:anywhere;text-wrap:balance}
+#lyric-line{font-size:16px;font-weight:700;line-height:1.28}
+#lyric-translation{font-size:14px;line-height:1.35;margin-top:3px;color:#99f6e4}
+#lyric-toggle{display:flex;align-items:center;gap:5px;padding:7px 10px;border-radius:18px;border:1px solid #ffffff30;background:#090b1080;color:#d0d5df;cursor:pointer;font:inherit;font-size:11px;font-weight:600}
+#lyric-toggle[aria-pressed=true]{color:var(--live);border-color:#34d39980}
+#lyric-toggle:disabled{cursor:wait}
+#clip-dock #lyric-panel{position:absolute;bottom:calc(100% + 24px);left:50%;transform:translateX(-50%);width:min(820px,calc(100vw - 32px));background:linear-gradient(90deg,transparent,#07070785 24%,#07070785 76%,transparent);border:0;text-shadow:0 2px 6px #000,0 0 14px #000}
+#clip-dock #lyric-line{font-size:clamp(19px,2vw,30px)}
+#clip-dock #lyric-translation{font-size:clamp(15px,1.45vw,21px)}
+#clip-dock #lyric-toggle{position:absolute;bottom:100%;right:0}
+@media(max-width:600px){#lyric-panel{padding:9px;gap:6px}#lyric-line{font-size:14px}#lyric-translation{font-size:12px}}
 </style>
 </head>
 <body>
@@ -530,6 +543,18 @@ canvas{display:block;width:100%;height:auto;image-rendering:pixelated;touch-acti
             </span>
             <span class="chip-dots" id="sf-dots"></span>
           </a>
+        </div>
+      </div>
+      <div id="lyric-home">
+        <div id="lyric-panel" hidden>
+          <div class="lyric-copy">
+            <div id="lyric-line" dir="auto"></div>
+            <div id="lyric-translation" dir="auto" hidden></div>
+          </div>
+          <button type="button" id="lyric-toggle" aria-pressed="false" hidden>
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 5h12M9 2v3m4 0Q11 14 3 17M5 9q2 4 6 6m2 6 4.5-11L22 21m-7.5-4h6"/></svg>
+            <span id="lyric-target"></span>
+          </button>
         </div>
       </div>
     </div>
@@ -1106,6 +1131,7 @@ function focusVideo(active) {
     toolsHome.append(videoTools);
   }
   document.body.classList.toggle('video-only', active);
+  $(active?'clip-dock':'lyric-home').append($('lyric-panel'));
   syncCanvasPlayback();
   $('clip-blur').disabled = active;
   document.querySelector('.hub').inert = active;
@@ -2478,6 +2504,15 @@ function loop(ts){if(!game.active){game.looping=false;lastT=0;return}
   draw();requestAnimationFrame(loop)}
 function startLoop(){lastT=0;acc=0;if(!game.looping){game.looping=true;requestAnimationFrame(loop)}}
 draw();
+</script>
+<script type="module">
+import { startLyrics } from '/lyrics.js';
+startLyrics(LANG,()=>{
+  const current=NP.lf?.current;
+  if(CFG.demo || !NP.key || !musicLive() || !current?.durationMs || !current.sampledAt)return null;
+  const position=trackPosition(current);
+  return position<current.durationMs ? {key:NP.key,position} : null;
+});
 </script>
 </body>
 </html>
