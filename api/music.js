@@ -171,12 +171,58 @@ function normalizeRecent(recentData) {
   return { live: !!live, current: mapTrack(live), lastTrack: mapTrack(live || latest) };
 }
 
+let spotifyAccess;
+let spotifyRetryAt = 0;
+async function spotifyPlayback() {
+  const id = process.env.SPOTIFY_CLIENT_ID?.trim();
+  const secret = process.env.SPOTIFY_CLIENT_SECRET?.trim();
+  const refresh = process.env.SPOTIFY_REFRESH_TOKEN?.trim();
+  if (!id || !secret || !refresh || Date.now() < spotifyRetryAt) return null;
+  try {
+    if (!spotifyAccess || Date.now() >= spotifyAccess.until) {
+      const auth = Buffer.from(id + ':' + secret).toString('base64');
+      const response = await fetch('https://accounts.spotify.com/api/token', {
+        method: 'POST', headers: { Authorization: 'Basic ' + auth },
+        body: new URLSearchParams({ grant_type: 'refresh_token', refresh_token: refresh }),
+        signal: AbortSignal.timeout(1800)
+      });
+      const token = response.ok && await response.json();
+      if (!token?.access_token) {
+        spotifyRetryAt = Date.now() + 60000;
+        return null;
+      }
+      spotifyAccess = { value: token.access_token, until: Date.now() + (token.expires_in - 60) * 1000 };
+    }
+    const response = await fetch('https://api.spotify.com/v1/me/player/currently-playing', {
+      headers: { Authorization: 'Bearer ' + spotifyAccess.value }, signal: AbortSignal.timeout(1800)
+    });
+    if (response.status === 401) spotifyAccess = null;
+    if (response.status === 429) spotifyRetryAt = Date.now() + 1000 * (Number(response.headers.get('retry-after')) || 60);
+    if (response.status === 204) return { item: null, sampledAt: Date.now(), source: 'spotify' };
+    if (!response.ok) return null;
+    const data = await response.json();
+    const song = data.item;
+    const sampledAt = Date.now();
+    if (!song?.id || song.type !== 'track' || !Number.isFinite(data.progress_ms)) return { item: null, sampledAt, source: 'spotify' };
+    return { sampledAt, source: 'spotify', item: {
+      isPlaying: data.is_playing, progressMs: data.progress_ms,
+      track: {
+        name: song.name, artists: song.artists.map(a => ({ name: a.name })),
+        albums: [{ name: song.album?.name, image: song.album?.images?.[1]?.url || song.album?.images?.[0]?.url }],
+        durationMs: song.duration_ms, externalIds: { spotify: [song.id] }, isrc: song.external_ids?.isrc
+      }
+    } };
+  } catch { spotifyRetryAt = Date.now() + 15000; return null; }
+}
+
 let streamRequest;
 function currentStream() {
   if (streamRequest) return streamRequest;
-  streamRequest = withCache('sf-current', 3000, async () => {
-    const data = await safeJson(`${STATSFM_BASE}/users/${encodeURIComponent(STAT_USER)}/streams/current`, 4500);
-    return { item: data?.item, sampledAt: Date.now() };
+  streamRequest = withCache('sf-current', 1200, async () => {
+    const spotify = await spotifyPlayback();
+    if (spotify) return spotify;
+    const data = await safeJson(`${STATSFM_BASE}/users/${encodeURIComponent(STAT_USER)}/streams/current`, 2800);
+    return { item: data?.item, sampledAt: Date.now(), source: 'statsfm', failed: !data };
   }).finally(() => { streamRequest = null; });
   return streamRequest;
 }
@@ -434,12 +480,12 @@ async function getListenBrainzAggregates() {
   }, v => Boolean(v && (v.slides?.length > 0 || v.totalScrobbles > 0)));
 }
 
-async function getStatsfmRecent(clipOnly = false) {
+async function getStatsfmRecent(currentOnly = false, resolveVideo = true) {
   if (!STAT_USER) return null;
   const uEnc = encodeURIComponent(STAT_USER);
   const [cur, rec] = await Promise.all([
     currentStream(),
-    clipOnly ? null : safeJson(`${STATSFM_BASE}/users/${uEnc}/streams/recent?limit=1`, 4500)
+    currentOnly ? null : safeJson(`${STATSFM_BASE}/users/${uEnc}/streams/recent?limit=1`, 4500)
   ]);
   const curTr = cur?.item?.track;
   const recItem = rec?.items?.[0];
@@ -462,11 +508,13 @@ async function getStatsfmRecent(clipOnly = false) {
     sampledAt: cur.sampledAt
   } : {};
   const current = live ? mapSf(curTr, cur?.item?.date, progExtra) : null;
-  if (clipOnly) {
+  if (currentOnly) {
+    if (cur.failed) return { failed: true };
+    if (!live && cur.source === 'spotify') return { stopped: true };
     if (!current || !current.durationMs || !current.sampledAt) return null;
     current.spotifyId = curTr.externalIds?.spotify?.[0];
-    current.timings = await communityTimings(curTr);
-    return { live, current, lastTrack: current, provider: 'statsfm' };
+    current.source = cur.source;
+    return { current, timings: resolveVideo ? communityTimings(curTr).catch(() => null) : null };
   }
   const lastTrack = mapSf(live ? curTr : recTr, live ? cur?.item?.date : recItem?.endTime, progExtra);
   if (!current && !lastTrack) return null;
@@ -1127,7 +1175,8 @@ async function getStatsfm() {
   });
 }
 
-export { getTrackContext, getStatsfm, getLastfm };
+export { getTrackContext, getStatsfm, getLastfm, getStatsfmRecent };
+export const getHubPlayback = (video = true) => getStatsfmRecent(true, video).catch(() => ({ failed: true }));
 export default async function handler(req, res) {
   if (req.method !== 'GET') return res.status(405).end();
   res.setHeader('Cache-Control', 'no-store, max-age=0, must-revalidate');
@@ -1135,9 +1184,13 @@ export default async function handler(req, res) {
   res.setHeader('Vercel-CDN-Cache-Control', 'no-store');
   const forceLb = String(req.query?.provider || '').toLowerCase() === 'listenbrainz';
   const sync = req.query?.sync === '1';
-  if (req.query?.clip === '1') {
-    const lastfm = await getStatsfmRecent(true).catch(() => null);
-    return res.status(200).json({ lastfm });
+  if (req.query?.clip === '1' || req.query?.position === '1') {
+    const playback = await getHubPlayback(req.query?.position !== '1');
+    if (playback?.failed) return res.status(503).json({ lastfm: null });
+    if (playback?.stopped) return res.status(200).json({ lastfm: null, stopped: true });
+    if (!playback) return res.status(200).json({ lastfm: null });
+    const current = { ...playback.current, timings: await playback.timings };
+    return res.status(200).json({ lastfm: { live: true, current, lastTrack: current, provider: current.source } });
   }
   if (req.query?.recent === '1') {
     try {

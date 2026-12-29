@@ -1,55 +1,19 @@
-import { readFileSync, writeFileSync, unlinkSync } from 'node:fs';
-import { execFile } from 'node:child_process';
-import { createHash } from 'node:crypto';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { gzipSync, gunzipSync } from 'node:zlib';
-import { hasRedis, rcmd } from '../lib/redis.js';
-import musicHandler, { getTrackContext } from './music.js';
+import { readFileSync } from 'node:fs';
+import { waitUntil } from '@vercel/functions';
+import musicHandler, { getHubPlayback, getStatsfmRecent } from './music.js';
+import { rcmd } from '../lib/redis.js';
 import simklHandler from './simkl.js';
 import activityHandler from './activity.js';
 
-let ffmpegBin = 'ffmpeg';
-try {
-  const mod = await import('@ffmpeg-installer/ffmpeg');
-  ffmpegBin = mod?.default?.path || mod?.path || 'ffmpeg';
-} catch {}
-
 const PROD_ORIGIN = 'https://uwaazy.vercel.app';
-const UA = 'uWaazy-hub-svg/1.5';
-const IMG_BUDGET_MS = 1400;
-const IMG_BUDGET_FRESH_MS = 4500;
-const LAST_GOOD_TTL = 7 * 86400;
-const CHUNK = 380000;
-const sleep = ms => new Promise(r => setTimeout(r, ms));
-
-let waitUntilFn = null;
-try { waitUntilFn = (await import('@vercel/functions')).waitUntil || null; } catch {}
-const keepAlive = p => { try { if (waitUntilFn) waitUntilFn(p.catch(() => {})); } catch {} };
-const svgMem = new Map();
+const UA = 'uWaazy-hub-svg/2.0';
 const inflight = new Map();
-async function saveLastGood(lang, svg) {
-  if (!hasRedis()) return;
-  const blob = gzipSync(Buffer.from(svg)).toString('base64');
-  const parts = [];
-  for (let i = 0; i < blob.length; i += CHUNK) parts.push(blob.slice(i, i + CHUNK));
-  await Promise.all([
-    svg.length < 900000 ? rcmd(['SET', `hub:readme:raw:${lang}`, svg, 'EX', LAST_GOOD_TTL]) : rcmd(['DEL', `hub:readme:raw:${lang}`]),
-    rcmd(['SET', `hub:readme:meta:${lang}`, JSON.stringify({ n: parts.length, at: Date.now() }), 'EX', LAST_GOOD_TTL]),
-    ...parts.map((part, i) => rcmd(['SET', `hub:readme:part:${lang}:${i}`, part, 'EX', LAST_GOOD_TTL]))
-  ]);
-}
-async function loadLastGood(lang) {
-  const [raw, m] = (await rcmd(['GET', `hub:readme:raw:${lang}`], ['GET', `hub:readme:meta:${lang}`])) || [];
-  let meta = null;
-  try { meta = m ? JSON.parse(m) : null; } catch {}
-  if (raw && typeof raw === 'string') {
-    return { at: Number(meta?.at) || Date.now(), svg: raw };
-  }
-  if (!meta || !meta.n) return null;
-  const got = await rcmd(...Array.from({ length: meta.n }, (_, i) => ['GET', `hub:readme:part:${lang}:${i}`]));
-  if (!got || got.some(x => !x)) return null;
-  try { return { at: Number(meta.at) || 0, svg: gunzipSync(Buffer.from(got.join(''), 'base64')).toString('utf8') }; } catch { return null; }
+async function bounded(task, ms, fallback = null) {
+  let timer;
+  try {
+    return await Promise.race([task, new Promise(resolve => { timer = setTimeout(() => resolve(fallback), ms); })]);
+  } catch { return fallback; }
+  finally { clearTimeout(timer); }
 }
 
 let cachedLogoDataUri = null;
@@ -67,7 +31,7 @@ function getLogoDataUri() {
 const imgMemo = new Map();
 async function toDataUri(url) {
   if (!url || typeof url !== 'string') return '';
-  if (url.startsWith('data:')) return url;
+  if (url.startsWith('data:')) return /^data:image\/(png|jpeg|webp|gif);base64,[a-z0-9+/=]+$/i.test(url) ? url : '';
   if (url.startsWith('assets/logo')) return getLogoDataUri();
   const baseUrl = url.startsWith('http') ? url : `${PROD_ORIGIN}/${url.replace(/^\/+/, '')}`;
   const smallUrl = baseUrl
@@ -85,54 +49,14 @@ async function toDataUri(url) {
       if (!r.ok) continue;
       const ct = (r.headers.get('content-type') || 'image/jpeg').split(';')[0].trim();
       const buf = Buffer.from(await r.arrayBuffer());
-      if (!buf.length || buf.length > 1500000) continue;
+      if (!/^image\/(png|jpeg|webp|gif)$/i.test(ct) || !buf.length || buf.length > 180000) continue;
       const val = `data:${ct};base64,${buf.toString('base64')}`;
+      if (imgMemo.size >= 96) imgMemo.delete(imgMemo.keys().next().value);
       imgMemo.set(candidate, { at: Date.now(), val });
       return val;
     } catch {}
   }
   return '';
-}
-
-async function canvasToWebpDataUri(canvasUrl) {
-  if (!canvasUrl || typeof canvasUrl !== 'string' || !canvasUrl.startsWith('https://')) return '';
-  const hash = createHash('sha1').update(canvasUrl).digest('hex').slice(0, 16);
-  const memKey = `canvas-webp2:${hash}`;
-  const hit = imgMemo.get(memKey);
-  if (hit && Date.now() - hit.at < 30 * 60e3) return hit.val;
-  const rkey = `hub:canvas:webp2:${hash}`;
-  const [cached] = (await rcmd(['GET', rkey])) || [];
-  if (cached && typeof cached === 'string' && cached.startsWith('data:image/webp;base64,')) {
-    imgMemo.set(memKey, { at: Date.now(), val: cached });
-    return cached;
-  }
-  const tmpFile = join(tmpdir(), `cv-${hash}-${Date.now()}.mp4`);
-  const tmpOut = join(tmpdir(), `cv-${hash}-${Date.now()}.webp`);
-  try {
-    const r = await fetch(canvasUrl, { headers: { 'User-Agent': UA }, signal: AbortSignal.timeout(2500) });
-    if (!r.ok) return '';
-    const mp4 = Buffer.from(await r.arrayBuffer());
-    if (!mp4.length || mp4.length > 4 * 1024 * 1024) return '';
-    writeFileSync(tmpFile, mp4);
-    await new Promise((resolve, reject) => {
-      execFile(ffmpegBin, [
-        '-y', '-i', tmpFile, '-t', '6', '-an',
-        '-vf', 'fps=15,scale=224:224:force_original_aspect_ratio=increase:flags=lanczos,crop=224:224',
-        '-c:v', 'libwebp', '-lossless', '0', '-q:v', '78', '-compression_level', '4', '-loop', '0', tmpOut
-      ], { timeout: 5500 }, err => (err ? reject(err) : resolve()));
-    });
-    const webp = readFileSync(tmpOut);
-    if (!webp.length || webp.length > 650000) return '';
-    const val = `data:image/webp;base64,${webp.toString('base64')}`;
-    imgMemo.set(memKey, { at: Date.now(), val });
-    rcmd(['SET', rkey, val, 'EX', LAST_GOOD_TTL]).catch(() => {});
-    return val;
-  } catch {
-    return '';
-  } finally {
-    try { unlinkSync(tmpFile); } catch {}
-    try { unlinkSync(tmpOut); } catch {}
-  }
 }
 
 async function runInternal(handlerFn, query = {}) {
@@ -149,38 +73,46 @@ async function runInternal(handlerFn, query = {}) {
   });
 }
 
-const endpointMemo = new Map();
-async function fetchEndpoint(handlerFn, fallbackPath, query = {}, timeoutMs = 2200) {
-  const internal = await Promise.race([runInternal(handlerFn, query), sleep(timeoutMs).then(() => ({ ok: false, data: null, timedOut: true }))]);
-  if (internal.ok && internal.data && !internal.data.error && !internal.data.lastfm?.error) {
-    endpointMemo.set(fallbackPath, { at: Date.now(), data: internal.data });
-    return internal.data;
+async function endpoint(handler, query, timeout) {
+  const response = await bounded(runInternal(handler, query), timeout);
+  return response?.ok && !response.data?.error ? response.data : {};
+}
+
+let summaryJob;
+let summary;
+const rankingKey = 'hub:profile:rankings:v1';
+async function musicSummary(fresh) {
+  const recent = summary && Date.now() - summary.at < 60000 ? summary.data : null;
+  const backup = recent || bounded(rcmd(['GET', rankingKey]).then(rows => JSON.parse(rows?.[0] || 'null')), 900);
+  if (!summaryJob) {
+    summaryJob = runInternal(musicHandler).then(result => {
+      const { lastfm, statsfm } = result.data || {};
+      if (!result.ok || lastfm?.error || statsfm?.error) return null;
+      const data = { lastfm: { slides: lastfm?.slides?.slice(0, 3), provider: lastfm?.provider },
+        statsfm: { slides: statsfm?.slides?.slice(0, 3) } };
+      summary = { at: Date.now(), data };
+      if (!recent || fresh) waitUntil(rcmd(['SET', rankingKey, JSON.stringify(data), 'EX', 900]));
+      return result.data;
+    }).finally(() => { summaryJob = null; });
+    waitUntil(summaryJob.catch(() => {}));
   }
-  const memo = endpointMemo.get(fallbackPath);
-  if (memo && Date.now() - memo.at < 10 * 60e3) return memo.data;
-  try {
-    const r = await fetch(`${PROD_ORIGIN}${fallbackPath}`, { headers: { 'User-Agent': UA }, signal: AbortSignal.timeout(timeoutMs) });
-    if (r.ok) {
-      const prod = await r.json();
-      if (fallbackPath === '/api/music') {
-        if (internal.data?.statsfm?.slides?.length) prod.statsfm = internal.data.statsfm;
-        if (prod.lastfm) {
-          const tr = prod.lastfm.current || prod.lastfm.lastTrack;
-          if (tr && (!prod.lastfm.trackInfo || !tr.image)) {
-            prod.lastfm.trackInfo = prod.lastfm.trackInfo || await getTrackContext(tr, prod.lastfm.live);
-            if (!tr.image && prod.lastfm.trackInfo?.image) tr.image = prod.lastfm.trackInfo.image;
-          }
-        }
-      }
-      return prod;
-    }
-  } catch {}
-  return internal.data || {};
+  return await bounded(summaryJob, fresh ? 4000 : 1500) || await backup || {};
+}
+
+async function liveMusic(timeout) {
+  const playback = await bounded(getHubPlayback(), timeout);
+  if (!playback?.current) return playback;
+  const cover = toDataUri(playback.current.image);
+  const poster = playback.timings.then(timings => {
+    const video = timings?.find(t => !t.externalOnly && /^[\w-]{11}$/.test(t.id));
+    return video ? toDataUri('https://i.ytimg.com/vi/' + video.id + '/mqdefault.jpg') : '';
+  });
+  return { current: playback.current, cover, poster };
 }
 
 let ghMemo = { at: 0, val: null };
 async function fetchGithubSummary() {
-  if (ghMemo.val && Date.now() - ghMemo.at < 10 * 60e3) return ghMemo.val;
+  if (ghMemo.val && Date.now() - ghMemo.at < 60e3) return ghMemo.val;
   try {
     const r = await fetch('https://api.github.com/users/uWaazy/events/public?per_page=15', {
       headers: { 'User-Agent': UA },
@@ -196,7 +128,7 @@ async function fetchGithubSummary() {
       return ghMemo.val;
     }
   } catch {}
-  return ghMemo.val || { repo: 'uWaazy/ygp-playtime-sync', msg: 'Sync your Playnite playtime with Your Gamer Profile', at: null };
+  return ghMemo.val || { repo: 'uWaazy', msg: 'uWaazy/uWaazy', at: null };
 }
 
 const esc = s => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
@@ -494,41 +426,37 @@ async function renderSvg(lang, { fresh = false, theme = 'dark' } = {}) {
     lovedStroke: '#ff3b5c',
     lovedText: '#ff6b84'
   };
-  const epTimeout = fresh ? 4500 : 2200;
-  const imgBudget = fresh ? IMG_BUDGET_FRESH_MS : IMG_BUDGET_MS;
-
-  const [music, simkl, activity, gh] = await Promise.all([
-    fetchEndpoint(musicHandler, '/api/music', {}, epTimeout),
-    fetchEndpoint(simklHandler, `/api/simkl?lang=${lang}`, { lang }, epTimeout),
-    fetchEndpoint(activityHandler, '/api/activity', {}, epTimeout),
-    fetchGithubSummary()
+  const timeout = fresh ? 3000 : 1900;
+  const live = liveMusic(timeout);
+  const [playback, music, simkl, activity, gh, recent] = await Promise.all([
+    live,
+    musicSummary(fresh),
+    endpoint(simklHandler, { lang }, timeout),
+    endpoint(activityHandler, {}, timeout),
+    fetchGithubSummary(),
+    bounded(live.then(p => p?.current ? null : getStatsfmRecent()), timeout)
   ]);
 
   const lf = music?.lastfm || {};
   const sf = music?.statsfm || {};
-  const hasRealMusic = Boolean(lf.current?.title || lf.lastTrack?.title || lf.slides?.length || sf.slides?.length);
-  const isMusicLive = Boolean(lf.live);
-  const track = (isMusicLive ? (lf.current || lf.lastTrack) : (lf.lastTrack || lf.current)) || {
-    title: 'Brace Face',
-    artist: 'Rod Wave',
-    album: 'Ghetto Gospel',
-    image: ''
-  };
-  const ti = lf.trackInfo || null;
-  const trackImgUrl = track?.image || ti?.image || '';
-  const canvasUrl = isMusicLive ? (track?.canvasUrl || ti?.canvasUrl || '') : '';
+  const unavailable = pt ? 'Indisponível' : 'Unavailable';
+  const active = playback?.current || (!playback?.stopped && lf.live ? lf.current : null);
+  const track = active || recent?.lastTrack || lf.lastTrack || { title: unavailable, artist: '' };
+  const same = track.title === lf.current?.title && track.artist === lf.current?.artist;
+  const ti = same ? lf.trackInfo : null;
+  const trackImgUrl = track.image || ti?.image || '';
   const wLoc = (simkl?.i18n && simkl.i18n[lang]) || {};
   const wPosterUrl = wLoc.poster || simkl?.poster;
 
-  const lfSlidesRaw = (Array.isArray(lf.slides) && lf.slides.length ? lf.slides : (lf.album ? [{ kind: 'album6m', ...lf.album }] : [])).slice(0, 6);
-  const sfSlidesRaw = (Array.isArray(sf.slides) && sf.slides.length ? sf.slides : (sf.album ? [{ kind: 'album', ...sf.album }] : [])).slice(0, 6);
+  const lfSlidesRaw = (Array.isArray(lf.slides) && lf.slides.length ? lf.slides : (lf.album ? [{ kind: 'album6m', ...lf.album }] : [])).slice(0, 3);
+  const sfSlidesRaw = (Array.isArray(sf.slides) && sf.slides.length ? sf.slides : (sf.album ? [{ kind: 'album', ...sf.album }] : [])).slice(0, 3);
 
   const gamesList = Array.isArray(activity?.recent) ? activity.recent.slice() : [];
-  const mainGame = activity?.now || gamesList.shift() || { name: 'Assetto Corsa', hours: 466.9, endedAt: null };
-  const secondGame = gamesList[0] || { name: 'Assetto Corsa Competizione', endedAt: null };
+  const mainGame = activity?.now || gamesList.shift() || { name: unavailable };
+  const secondGame = gamesList[0] || { name: pt ? 'Sem outro jogo recente' : 'No other recent game' };
 
   const urlsToFetch = [
-    trackImgUrl,
+    playback?.cover ? null : trackImgUrl,
     wPosterUrl,
     mainGame?.cover,
     secondGame?.cover,
@@ -538,20 +466,20 @@ async function renderSvg(lang, { fresh = false, theme = 'dark' } = {}) {
   ];
   const uniqueUrls = [...new Set(urlsToFetch.filter(Boolean))];
   const uriMap = new Map();
-  let canvasUri = '';
-  const effectiveBudget = canvasUrl ? Math.max(imgBudget, 2600) : imgBudget;
-  await Promise.race([
-    Promise.all([
-      ...uniqueUrls.map(async u => {
-        uriMap.set(u, await toDataUri(u));
-      }),
-      canvasUrl ? canvasToWebpDataUri(canvasUrl).then(v => { canvasUri = v || ''; }) : Promise.resolve()
-    ]),
-    sleep(effectiveBudget)
-  ]);
+  await bounded(Promise.all([
+    ...uniqueUrls.map(async u => uriMap.set(u, await toDataUri(u))),
+    playback?.cover?.then(uri => uriMap.set(trackImgUrl, uri)),
+    playback?.poster?.then(uri => uriMap.set('clip', uri))
+  ]), fresh ? 1500 : 950);
 
   const logoUri = getLogoDataUri();
-  const trackUri = canvasUri || uriMap.get(trackImgUrl) || '';
+  const trackUri = uriMap.get(trackImgUrl) || '';
+  const capturedAt = Date.now();
+  const duration = Number(track.durationMs) || 0;
+  const position = Math.max(0, Number(track.progressMs) + Math.max(0, capturedAt - track.sampledAt));
+  const hasClock = Number.isFinite(position) && duration > 0;
+  const isMusicLive = !!active && !track.paused && (!hasClock || position < duration);
+  const clipUri = isMusicLive && uriMap.get('clip');
   const simklUri = uriMap.get(wPosterUrl) || '';
   const gameUri = uriMap.get(mainGame?.cover) || '';
   const game2Uri = uriMap.get(secondGame?.cover) || '';
@@ -584,7 +512,7 @@ async function renderSvg(lang, { fresh = false, theme = 'dark' } = {}) {
 
     const itemsSvg = list.map((s, idx) => {
       const info = buildSlideLabels(s, isLf, lang, isLb);
-      const imgUri = uriMap.get(s.image) || logoUri;
+      const imgUri = uriMap.get(s.image);
       const clipId = `clip-${clsPrefix}-${idx}`;
       return `
         <g class="${clsPrefix} ${clsPrefix}-${idx}">
@@ -623,7 +551,7 @@ async function renderSvg(lang, { fresh = false, theme = 'dark' } = {}) {
       }
     `;
     for (let i = 0; i < count; i++) {
-      const delay = (i * 5 + offsetSec).toFixed(2);
+      const delay = (i * 5 - totalDur - offsetSec).toFixed(2);
       css += `.${prefix}-${i}{animation-delay:${delay}s}`;
       css += `.${prefix}-dot-${i}{animation:${prefix}Dot ${totalDur}s infinite;animation-delay:${delay}s}`;
     }
@@ -641,7 +569,7 @@ async function renderSvg(lang, { fresh = false, theme = 'dark' } = {}) {
     const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), sec = String(s % 60).padStart(2, '0');
     return h > 0 ? `${h}:${String(m).padStart(2, '0')}:${sec}` : `${m}:${sec}`;
   };
-  const wTitle = wLoc.title || simkl?.title || 'The Boondocks';
+  const wTitle = wLoc.title || simkl?.title || unavailable;
   const wEp = [simkl?.episode, wLoc.episodeTitle || simkl?.episodeTitle].filter(Boolean).join(' · ');
   const wAgo = simkl?.watchedAt ? agoText(simkl.watchedAt, lang) : '';
   const wTotSec = Number(simkl?.durationSec) || (simkl?.runtimeMin ? simkl.runtimeMin * 60 : 0);
@@ -656,10 +584,10 @@ async function renderSvg(lang, { fresh = false, theme = 'dark' } = {}) {
   const gHrs = mainGame?.hours ? `${nf(mainGame.hours, lang)} h ${pt ? 'no total' : 'total'}` : '';
   const gMeta = [gAgo, gHrs].filter(Boolean).join(' · ');
 
-  let px = 22;
+  let px = 38;
   const pillsSvg = pillItems.map(p => {
     const w = Math.max(54, p.text.length * 6.1 + 18);
-    if (px + w > 492) return '';
+    if (px + w > 480) return '';
     const fill = p.loved ? C.lovedBg : p.gold ? C.goldBg : C.cardFill;
     const stroke = p.loved ? C.lovedStroke : p.gold ? C.goldStroke : C.stroke;
     const textCol = p.loved ? C.lovedText : p.gold ? C.goldText : C.pillText;
@@ -717,8 +645,18 @@ async function renderSvg(lang, { fresh = false, theme = 'dark' } = {}) {
     : `<text x="168" y="191" fill="${C.textStrong}" font-size="21" font-weight="700">${esc(trackLines[0])}</text>
     <text x="168" y="217" fill="${C.artist}" font-size="15.5" font-weight="600">${esc(trunc(track.artist, 32))}</text>`;
 
+  const stamp = new Date(capturedAt).toLocaleTimeString('pt-BR', { timeZone: 'America/Sao_Paulo' });
+  const remaining = isMusicLive && hasClock ? (duration - position) / 1000 : 0;
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="760" height="816" viewBox="0 0 760 816" fill="none">
+  <title>uWaazy · ${esc(track.title)} · ${esc(track.artist)}</title>
+  <desc>${pt ? 'Atividade às' : 'Activity at'} ${stamp} BRT</desc>
   <defs>
+    <clipPath id="musicPanel"><rect x="22" y="122" width="466" height="166" rx="16"/></clipPath>
+    <linearGradient id="shade">
+      <stop stop-color="${C.avInner}" stop-opacity=".38"/>
+      <stop offset=".38" stop-color="${C.avInner}" stop-opacity=".87"/>
+      <stop offset="1" stop-color="${C.avInner}" stop-opacity=".66"/>
+    </linearGradient>
     <linearGradient id="avRing" x1="0" y1="0" x2="1" y2="1">
       <stop offset="0%" stop-color="#8b5cf6"/>
       <stop offset="50%" stop-color="#22d3ee"/>
@@ -762,16 +700,24 @@ async function renderSvg(lang, { fresh = false, theme = 'dark' } = {}) {
   <text x="102" y="65" fill="${C.text}" font-size="30" font-weight="700" letter-spacing="6">W ∆ G N E R .</text>
 
   <rect x="598" y="38" width="140" height="34" rx="11" fill="${C.cardFill}" stroke="${C.stroke}"/>
-  <text x="668" y="59" text-anchor="middle" fill="${C.muted}" font-size="11.5" font-weight="600" class="mono">uwaazy.vercel.app ↗</text>
+  <text x="580" y="59" text-anchor="end" fill="${C.muted}" font-size="11.5" class="mono">${stamp} BRT</text>
+  <text x="668" y="59" text-anchor="middle" fill="${C.textStrong}" font-size="12" font-weight="600">${clipUri ? (pt ? 'Ver clipe' : 'Watch video') : (pt ? 'HUB ao vivo' : 'Live HUB')} ↗</text>
 
   <line x1="22" y1="96" x2="738" y2="96" stroke="${C.line}"/>
 
   <text x="24" y="118" fill="${C.muted}" font-size="12" font-weight="500">${pt ? 'Ouvindo' : 'Listening'}</text>
 
+  <g clip-path="url(#musicPanel)">
+    <rect x="22" y="122" width="466" height="166" fill="${C.cardFill}"/>
+    ${clipUri ? `<image href="${clipUri}" x="22" y="122" width="466" height="166" preserveAspectRatio="xMidYMid slice"/>
+    <rect x="22" y="122" width="466" height="166" fill="url(#shade)"/>` : ''}
+  </g>
   <rect x="38" y="132" width="112" height="112" rx="20" fill="${C.slotFill}"/>
   ${trackUri ? `<image href="${trackUri}" x="38" y="132" width="112" height="112" preserveAspectRatio="xMidYMid slice" clip-path="url(#trackClip)"/>` : `<text x="94" y="198" text-anchor="middle" fill="${C.muted}" font-size="32">♪</text>`}
 
   <g>
+    <g>
+    ${remaining ? `<set attributeName="visibility" to="hidden" begin="${remaining}s"/>` : ''}
     ${isMusicLive ? `
       <rect class="eq-b1" x="168" y="149" width="3" height="11" rx="1.5" fill="${C.liveText}"/>
       <rect class="eq-b2" x="173" y="149" width="3" height="11" rx="1.5" fill="${C.liveText}"/>
@@ -779,7 +725,13 @@ async function renderSvg(lang, { fresh = false, theme = 'dark' } = {}) {
       <rect class="eq-b4" x="183" y="149" width="3" height="11" rx="1.5" fill="${C.liveText}"/>
     ` : ''}
     <text x="${isMusicLive ? 193 : 168}" y="159" fill="${isMusicLive ? C.liveText : C.muted}" font-size="10.5" font-weight="700" letter-spacing="1.3">${isMusicLive ? (pt ? 'OUVINDO AGORA' : 'LISTENING NOW') : (pt ? 'ÚLTIMA MÚSICA' : 'LAST TRACK')}</text>
+    </g>
     ${trackTitleSvg}
+    ${remaining ? `<rect x="168" y="241" width="208" height="3" rx="1.5" fill="${C.muted}" opacity=".32"/>
+    <rect x="168" y="241" width="${208 * position / duration}" height="3" rx="1.5" fill="url(#progGrad)">
+      <animate attributeName="width" to="208" dur="${remaining}s" fill="freeze"/>
+    </rect>
+    <text x="475" y="246" text-anchor="end" fill="${C.text}" font-size="10.5" class="mono">${fmtDur(position / 1000)} / ${fmtDur(duration / 1000)}</text>` : ''}
   </g>
 
   ${pillsSvg}
@@ -818,7 +770,7 @@ async function renderSvg(lang, { fresh = false, theme = 'dark' } = {}) {
   <rect x="22" y="570" width="716" height="48" rx="12" fill="${C.cardFill2}" stroke="${C.stroke}"/>
   <rect x="32" y="576" width="28" height="36" rx="5" fill="${C.slotFill}"/>
   ${game2Uri ? `<image href="${game2Uri}" x="32" y="576" width="28" height="36" preserveAspectRatio="xMidYMid slice" clip-path="url(#game2Clip)"/>` : ''}
-  <text x="70" y="599" fill="${C.text}" font-size="13" font-weight="600">${esc(trunc(secondGame?.name || 'Assetto Corsa Competizione', 50))}</text>
+  <text x="70" y="599" fill="${C.text}" font-size="13" font-weight="600">${esc(trunc(secondGame?.name || '?', 50))}</text>
   <text x="724" y="599" text-anchor="end" fill="${C.muted}" font-size="12">${esc(secondGame?.endedAt ? agoText(secondGame.endedAt, lang) : '')}</text>
 
   <rect x="22" y="628" width="716" height="72" rx="14" fill="${C.cardFill}" stroke="${C.stroke}"/>
@@ -839,72 +791,24 @@ async function renderSvg(lang, { fresh = false, theme = 'dark' } = {}) {
   </a>
 </svg>`;
 
-  return { svg, ok: hasRealMusic };
+  return svg;
 }
-
-const PLACEHOLDER = (lang, theme = 'dark') => `<svg xmlns="http://www.w3.org/2000/svg" width="760" height="120" viewBox="0 0 760 120"><rect width="760" height="120" rx="20" fill="${theme === 'light' ? 'rgba(0,0,0,0.03)' : 'rgba(255,255,255,0.035)'}" stroke="${theme === 'light' ? 'rgba(0,0,0,0.11)' : 'rgba(255,255,255,0.10)'}"/><text x="380" y="66" text-anchor="middle" fill="${theme === 'light' ? '#59636e' : '#8a91a6'}" font-family="Segoe UI,Helvetica,Arial,sans-serif" font-size="16">${lang === 'pt' ? 'Atualizando…' : 'Updating…'}</text></svg>`;
 
 export default async function handler(req, res) {
   if (req.method !== 'GET') return res.status(405).end();
-  const lang = (req.query?.lang || 'pt').toLowerCase().startsWith('en') ? 'en' : 'pt';
-  const theme = String(req.query?.theme || 'dark').toLowerCase() === 'light' ? 'light' : 'dark';
-  const cacheKey = theme === 'light' ? `${lang}:light` : `${lang}:dark`;
-  const isFresh = req.query?.fresh === '1';
-  const send = svg => {
-    res.setHeader('Content-Type', 'image/svg+xml; charset=utf-8');
-    res.setHeader('Cache-Control', 'no-cache, no-store, max-age=0, must-revalidate');
-    res.setHeader('Pragma', 'no-cache');
-    res.setHeader('Expires', '0');
-    return res.status(200).send(svg);
-  };
-
-  const triggerBackgroundRender = (fresh = false) => {
-    let job = inflight.get(cacheKey);
-    if (!job) {
-      job = renderSvg(lang, { fresh, theme })
-        .then(async resObj => {
-          const svg = typeof resObj === 'string' ? resObj : resObj?.svg;
-          const ok = typeof resObj === 'string' ? true : Boolean(resObj?.ok);
-          if (svg && ok) {
-            svgMem.set(cacheKey, { at: Date.now(), svg });
-            await saveLastGood(cacheKey, svg);
-            return svg;
-          }
-          return null;
-        })
-        .finally(() => inflight.delete(cacheKey));
-      inflight.set(cacheKey, job);
-      keepAlive(job);
-    }
-    return job;
-  };
-
-  const FRESH_THRESHOLD_MS = 12000;
-  if (isFresh) {
-    const svg = await Promise.race([triggerBackgroundRender(true).catch(() => null), sleep(8500).then(() => null)]);
-    if (svg) return send(svg);
-    const memHit = svgMem.get(cacheKey);
-    if (memHit?.svg) return send(memHit.svg);
-    const redisHit = await Promise.race([loadLastGood(cacheKey), sleep(900).then(() => null)]);
-    if (redisHit?.svg) return send(redisHit.svg);
-    return send(PLACEHOLDER(lang, theme));
+  const lang = String(req.query?.lang || '').toLowerCase().startsWith('en') ? 'en' : 'pt';
+  const theme = req.query?.theme === 'light' ? 'light' : 'dark';
+  const fresh = req.query?.fresh === '1';
+  const key = [lang, theme, fresh].join(':');
+  let job = inflight.get(key);
+  if (!job) {
+    job = renderSvg(lang, { theme, fresh }).finally(() => inflight.delete(key));
+    inflight.set(key, job);
   }
-
-  const memHit = svgMem.get(cacheKey);
-  if (memHit?.svg && Date.now() - memHit.at < FRESH_THRESHOLD_MS) {
-    return send(memHit.svg);
-  }
-
-  const job = triggerBackgroundRender(false);
-  const [freshSvg, redisHit] = await Promise.all([
-    Promise.race([job.catch(() => null), sleep(2900).then(() => null)]),
-    memHit?.svg ? Promise.resolve(null) : Promise.race([loadLastGood(cacheKey), sleep(700).then(() => null)])
-  ]);
-  if (freshSvg) return send(freshSvg);
-  if (memHit?.svg) return send(memHit.svg);
-  if (redisHit?.svg) {
-    svgMem.set(cacheKey, redisHit);
-    return send(redisHit.svg);
-  }
-  return send(PLACEHOLDER(lang, theme));
+  res.setHeader('Content-Type', 'image/svg+xml; charset=utf-8');
+  res.setHeader('Cache-Control', 'no-store, no-cache, max-age=0, must-revalidate');
+  res.setHeader('CDN-Cache-Control', 'no-store');
+  res.setHeader('Vercel-CDN-Cache-Control', 'no-store');
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  return res.status(200).send(await job);
 }

@@ -6,11 +6,11 @@
 <link rel="preconnect" href="https://www.youtube.com">
 <link rel="preconnect" href="https://www.youtube-nocookie.com">
 <script>
-const initialClip = (() => {
+const initialPlayback = (() => {
   const params = new URLSearchParams(location.search);
   if (window.PREVIEW_DEMO || ['demo','embed','nobg'].some(key => params.has(key)) ||
       ['lastfm','np'].includes(params.get('player')?.toLowerCase())) return null;
-  return fetch('/api/music?clip=1', {cache:'no-store',priority:'high',signal:AbortSignal.timeout(12000)})
+  return fetch('/api/music?position=1', {cache:'no-store',priority:'high',signal:AbortSignal.timeout(4800)})
     .then(r => r.ok ? r.json() : null).catch(() => null);
 })();
 let ytApiPromise;
@@ -32,7 +32,7 @@ function loadYtApi() {
   }).catch(() => { ytApiPromise = null; return null; });
   return ytApiPromise;
 }
-if (initialClip) loadYtApi();
+if (initialPlayback) loadYtApi();
 </script>
 <title>W ∆ G N E R . — uWaazy</title>
 <meta name="description" content="Now playing, now watching, now gaming — and a Kanye vs Taylor mini game.">
@@ -1145,6 +1145,7 @@ function updateTrackClock(current, previous) {
     return;
   }
   const repeat = expected >= current.durationMs - 3000 && next.raw < 15000 && next.raw < last.raw;
+  if (current.source === 'spotify') return;
   if (position < expected - 3000 && !repeat) {
     const pending = last.pending;
     const confirmed = pending && next.raw > pending.raw &&
@@ -1484,15 +1485,28 @@ function initTexts(){
   renderTrack();
 }
 let playbackRevision=0;
-function startInitialClip(){
-  if(!initialClip || CFG.demo)return;
-  initialClip.then(data=>{
-    const lf=data?.lastfm;
-    if(playbackRevision || !lf?.live || !lf.current?.timings?.length)return;
-    if(NP.lf?.current?.sampledAt>lf.current.sampledAt && NP.lf.current.spotifyId && NP.lf.current.spotifyId!==lf.current.spotifyId)return;
-    playbackRevision++;
-    renderLastfmPlayback(lf);
-  });
+let playbackGeneration=0;
+let nextDetailsAt=0;
+async function refreshTrackDetails(generation, key, initial, stopped){
+  try{
+    const route=initial?'/api/music?clip=1':'/api/music?recent=1&sync=1';
+    const r=await fetch(route,{cache:'no-store',signal:AbortSignal.timeout(12000)});
+    if(!r.ok)return;
+    const {lastfm:lf}=await r.json();
+    if(generation!==playbackGeneration || !lf || lf.error)return;
+    if(!key){
+      if(!NP.lf?.live)renderLastfmPlayback(stopped?{...lf,live:false,current:null}:lf);
+      return;
+    }
+    const song=lf.current;
+    const active=NP.lf?.current;
+    if(!active || !song || NP.key!==key)return;
+    if(song.spotifyId && active.spotifyId ? song.spotifyId!==active.spotifyId :
+       song.title!==active.title || song.artist!==active.artist)return;
+    if(Array.isArray(song.timings))active.timings=song.timings;
+    if(lf.trackInfo)NP.lf.trackInfo=lf.trackInfo;
+    renderTrack();
+  }catch{}
 }
 function renderMusic(data,revision=playbackRevision){
   const lf=data?.lastfm||{},sf=data?.statsfm||{};
@@ -1563,7 +1577,7 @@ async function loadMusic(initial=false){
       return;
     }
     const revision=playbackRevision;
-    const r=await fetch(initial && initialClip?'/api/music':'/api/music?sync=1',{cache:'no-store',signal:AbortSignal.timeout(30000)});
+    const r=await fetch(initial && initialPlayback?'/api/music':'/api/music?sync=1',{cache:'no-store',signal:AbortSignal.timeout(30000)});
     if(!r.ok)throw new Error(T('unavailable'));
     renderMusic(await r.json(),revision);
   }catch(e){
@@ -1572,23 +1586,38 @@ async function loadMusic(initial=false){
     if(!NP.lf){$('track-title').textContent=T('lfDown');$('track-artist').textContent=T('retrying')}
   }
 }
-let playbackRequest=false;
-async function refreshLastfmPlayback(){
-  if(CFG.demo || document.hidden)return;
-  if(playbackRequest)return;
+let playbackTimer,playbackRequest=false;
+async function refreshLastfmPlayback(first=null){
+  clearTimeout(playbackTimer);
+  if(CFG.demo || document.hidden || playbackRequest)return;
   playbackRequest=true;
+  const started=performance.now();
   try{
-    const r=await fetch('/api/music?recent=1&sync=1',{cache:'no-store',signal:AbortSignal.timeout(15000)});
-    if(!r.ok)return;
-    const data=await r.json();
-    if(data.lastfm && !data.lastfm.error){
+    const data=await (first || fetch('/api/music?position=1',{cache:'no-store',signal:AbortSignal.timeout(4800)})
+      .then(r=>r.ok?r.json():null));
+    if(!data)return;
+    const lf=data.lastfm;
+    const oldKey=NP.key;
+    if(lf?.current){
       playbackRevision++;
-      renderLastfmPlayback(data.lastfm);
+      renderLastfmPlayback(lf);
+    }else if(data.stopped || (NP.lf?.live && NP.lf.current?.sampledAt)){
+      playbackRevision++;
+      if(NP.lf?.live)renderLastfmPlayback({...NP.lf,live:false,current:null,lastTrack:NP.lf.current});
+    }
+    if(oldKey!==NP.key || Date.now()>=nextDetailsAt){
+      const initial=Boolean(NP.key && initialPlayback && (oldKey!==NP.key || !nextDetailsAt));
+      nextDetailsAt=Date.now()+(initial?12000:30000);
+      refreshTrackDetails(++playbackGeneration,NP.key,initial,data.stopped);
     }
   }catch{
     if(!musicLive())renderTrack();
   }finally{
     playbackRequest=false;
+    const song=NP.lf?.current;
+    const nearEnd=song?.durationMs && song.durationMs-trackPosition(song)<8000;
+    const interval=nearEnd?1500:NP.key?2500:4500;
+    if(!document.hidden)playbackTimer=setTimeout(refreshLastfmPlayback,Math.max(350,interval-(performance.now()-started)));
   }
 }
 
@@ -2003,8 +2032,8 @@ async function loadLive(){
 }
 
 initTexts();
-startInitialClip();loadMusic(true);loadWatch();loadGames();loadLive();loadGithub();loadGithubStacks();
-setInterval(refreshLastfmPlayback,5e3);setInterval(loadMusic,15*60e3);
+refreshLastfmPlayback(initialPlayback);loadMusic(true);loadWatch();loadGames();loadLive();loadGithub();loadGithubStacks();
+setInterval(loadMusic,15*60e3);
 setInterval(()=>{if(!document.hidden)loadWatch()},12e3);setInterval(()=>{if(!document.hidden)loadGames()},12e3);setInterval(loadGithub,10*60e3);setInterval(()=>{if(!document.hidden)loadLive()},20e3);
 document.addEventListener('visibilitychange',()=>{if(!document.hidden){refreshLastfmPlayback();loadWatch();loadGames();loadLive();renderDailyVerse()}});
 
