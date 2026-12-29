@@ -68,6 +68,20 @@ test('Unforgettable accepts shorter and longer official edits but rejects unrela
   }
 });
 
+test('No Limit accepts the credited ivLyrics VEVO clip and excludes the audio upload', async () => {
+  const song = { name: 'No Limit (feat. Young Thug)', durationMs: 228613, artists: [{ name: 'Young Thug' }, { name: 'USHER' }] };
+  const video = { ...candidate, id: '3w0yqAdJ1iY' };
+  const audio = { ...candidate, id: '2MgDVZeAQK8' };
+  const snippet = { categoryId: '10', channelTitle: 'UsherVEVO', title: 'Usher - No Limit ft. Young Thug',
+    description: '"No Limit" by Usher feat. Young Thug' };
+  const items = [{ ...metadata, id: video.id, snippet, contentDetails: { duration: 'PT3M56S' } },
+    { ...metadata, id: audio.id, snippet: { ...snippet, title: 'Usher - No Limit (Audio) ft. Young Thug' } }];
+  const lookup = async url => ({ items: new URL(url).pathname.endsWith('/search')
+    ? items.map(v => ({ id: { videoId: v.id } })) : items });
+  assert.deepEqual(await officialVideos(song, 'No Limit', [audio, video], lookup), [video]);
+  assert.deepEqual(await officialVideos(song, 'No Limit', [], lookup), []);
+});
+
 test('duration breaks search ties without reordering community suggestions', async () => {
   const longer = { ...candidate, id: '12345678901' };
   const lookup = async url => ({ items: new URL(url).pathname.endsWith('/search')
