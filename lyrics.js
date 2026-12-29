@@ -15,9 +15,6 @@ export function lineAt(lines, ms) {
 }
 
 function targetLanguage(lang) {
-  const override = new URLSearchParams(location.search).get('lang');
-  if (override) return lang;
-  try { if (localStorage.getItem('hub-lang')) return lang; } catch {}
   return (navigator.languages?.[0] || navigator.language || lang).split('-')[0].toLowerCase();
 }
 
@@ -50,7 +47,7 @@ export function startLyrics(lang, playback) {
   toggle.title = label + ' ' + name;
   toggle.setAttribute('aria-label', toggle.title);
   translated.lang = target;
-  let session, enabled = false;
+  let session, enabled = true;
 
   function paint(s) {
     if (session !== s) return;
@@ -64,12 +61,13 @@ export function startLyrics(lang, playback) {
   }
 
   async function translateAhead(s) {
-    if (!enabled || toggle.hidden || s.busy || s.error || !s.lines[s.index]?.[1]) return;
+    if (!enabled || toggle.hidden || s.busy || s.error) return;
     s.busy = true;
     try {
       s.engine ||= await translator(s.language, target);
       while (enabled && session === s) {
-        const text = s.lines.slice(s.index, s.index + 5).map(row => row[1])
+        const start = Math.max(0, s.index);
+        const text = s.lines.slice(start, start + 6).map(row => row[1])
           .find(value => value && !s.translations.has(value));
         if (!text) break;
         const result = await s.engine.translate(text);
@@ -102,6 +100,7 @@ export function startLyrics(lang, playback) {
       const data = await response.json();
       if (session !== s || data.key !== s.key || !data.lines?.length) return;
       s.lines = data.lines;
+      s.index = -2;
       s.language = data.language;
       original.lang = data.language || '';
       toggle.hidden = !data.language || data.language === target;

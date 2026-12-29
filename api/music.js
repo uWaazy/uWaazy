@@ -493,6 +493,7 @@ async function getStatsfmRecent(currentOnly = false, resolveVideo = true) {
   const mapSf = (t, endIso, extra = {}) => t ? ({
     title: t.name || '',
     artist: joinArtists(t),
+    previewUrl: t.spotifyPreview || t.appleMusicPreview || null,
     album: t.albums?.[0]?.name || '',
     image: t.albums?.[0]?.image || t.artists?.[0]?.image || null,
     url: t.id ? `https://stats.fm/track/${t.id}` : null,
@@ -561,7 +562,7 @@ async function communityTimings(track) {
   if (!artists.length || !track.name) return [];
   const artist = artists[0];
   const spotifyId = track.externalIds?.spotify?.[0];
-  const key = 'official-v7:' + JSON.stringify([spotifyId, artists, track.name, track.durationMs]);
+  const key = 'official-v8:' + JSON.stringify([spotifyId, artists, track.name, track.durationMs]);
   if (videoRequests.has(key)) return videoRequests.get(key);
   const request = withCache('recent:' + key, 10e3, () => withSharedCache(key, 30 * 60e3, async () => {
     const cleanTitle = stripFeat(track.name);

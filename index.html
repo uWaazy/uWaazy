@@ -181,10 +181,6 @@ a{color:inherit;text-decoration:none}
 .track-bar{flex:1;height:3.5px;border-radius:4px;background:rgba(255,255,255,.1);overflow:hidden}
 .track-bar span{display:block;height:100%;width:0;background:linear-gradient(90deg,var(--live),var(--cyan));transition:width 1s linear}
 .track-time{font-size:10px;color:var(--muted);white-space:nowrap}
-.lang-sw{display:flex;justify-content:center;gap:6px;margin-top:12px}
-.lang-sw button{background:transparent;border:1px solid var(--line);color:var(--muted);font:600 10.5px 'JetBrains Mono',monospace;padding:3px 9px;border-radius:99px;cursor:pointer;transition:.2s}
-.lang-sw button:hover{color:var(--text);border-color:#3a4157}
-.lang-sw button.on{background:#171a23;color:var(--cyan);border-color:rgba(34,211,238,.45)}
 .ta-np{position:absolute;left:var(--np-ax,-3px);top:var(--np-ay,-3px);width:var(--np-w,540px);height:var(--np-h,140px);border:0;background:transparent;color-scheme:dark;
   transform:scale(var(--np-s,.88));transform-origin:0 0;pointer-events:none;opacity:0;transition:opacity .5s}
 .track-view:not(.live) .ta-np{opacity:0!important}
@@ -411,7 +407,6 @@ canvas{display:block;width:100%;height:auto;image-rendering:pixelated;touch-acti
   .bible-verse{margin-bottom:8px;padding:7px 12px}
   .links{gap:4px}
   .links a{padding:4px 8px}
-  .lang-sw{margin-top:8px}
 }
 @media(min-width:1000px) and (hover:hover) and (pointer:fine){
   .hub .video-tools:not([data-retry]) .clip-controls{display:flex;position:absolute;z-index:4;left:calc(100% + 8px);top:50%;transform:translateY(-50%);flex-direction:column;opacity:0;transition:opacity .18s}
@@ -453,6 +448,14 @@ canvas{display:block;width:100%;height:auto;image-rendering:pixelated;touch-acti
 #clip-dock #lyric-line{font-size:clamp(19px,2vw,30px)}
 #clip-dock #lyric-translation{font-size:clamp(15px,1.45vw,21px)}
 #clip-dock #lyric-toggle{position:absolute;bottom:100%;right:0}
+@media(min-width:900px) and (max-height:1000px){
+  body{padding-block:8px}
+  .hub{padding-block:10px}
+  .sec{margin-bottom:7px}
+  .card{padding-block:6px}
+  #lyric-home #lyric-panel{padding-block:6px;margin-top:5px}
+  .profile-row,.gh-wrap{margin-top:4px}
+}
 @media(max-width:600px){#lyric-panel{padding:9px;gap:6px}#lyric-line{font-size:14px}#lyric-translation{font-size:12px}}
 </style>
 </head>
@@ -698,11 +701,6 @@ canvas{display:block;width:100%;height:auto;image-rendering:pixelated;touch-acti
       <a href="https://backloggd.com/u/uWaazy/" target="_blank" rel="noopener"><span class="link-mark bgd-mark">B</span> Backloggd</a>
       <a href="https://github.com/uWaazy" target="_blank" rel="noopener"><img src="https://cdn.simpleicons.org/github/e8ecf5" alt=""> GitHub</a>
     </div>
-    <div class="lang-sw" id="lang-sw" role="group" aria-label="Language">
-      <button type="button" data-lang="pt">PT</button>
-      <button type="button" data-lang="en">EN</button>
-      <button type="button" data-lang="es">ES</button>
-    </div>
   </section>
 
   <section id="p-game" class="panel" role="tabpanel">
@@ -774,9 +772,6 @@ es:{history:'Historial reciente',liveNow:'EN VIVO',listening:'Escuchando',watchi
 };
 const SUP=['en','pt','es'];
 function detectLang(){
-  const forced=(Q.get('lang')||'').slice(0,2).toLowerCase();if(SUP.includes(forced))return forced;
-  let saved='';try{saved=(localStorage.getItem('hub-lang')||'').slice(0,2).toLowerCase()}catch{}
-  if(SUP.includes(saved))return saved;
   const list=navigator.languages&&navigator.languages.length?navigator.languages:[navigator.language||'en'];
   for(const l of list){const c=String(l).slice(0,2).toLowerCase();if(SUP.includes(c))return c}
   return 'en';
@@ -784,15 +779,6 @@ function detectLang(){
 const LANG=detectLang(),T=k=>I18N[LANG][k]??I18N.en[k]??k;
 document.documentElement.lang=LANG;
 document.querySelectorAll('[data-i18n]').forEach(el=>{el.textContent=T(el.dataset.i18n)});
-document.querySelectorAll('#lang-sw button').forEach(btn=>{
-  btn.classList.toggle('on',btn.dataset.lang===LANG);
-  btn.addEventListener('click',()=>{
-    const next=btn.dataset.lang;
-    if(!SUP.includes(next)||next===LANG)return;
-    try{localStorage.setItem('hub-lang',next)}catch{}
-    const u=new URL(location.href);u.searchParams.delete('lang');location.href=u.toString();
-  });
-});
 const nf=n=>Number(n||0).toLocaleString(LANG);
 
 const VERSES=[
@@ -897,6 +883,7 @@ function clearYt(replacing = false) {
   yt.ready = false; yt.id = null; yt.timing = null;
   yt.ended = false;
   yt.hasPlayed = false;
+  syncPreviewBtn();
   if (yt.player) { try { yt.player.destroy(); } catch {} yt.player = null; }
   wrap?.remove();
   applyClipAudio();
@@ -935,6 +922,7 @@ function syncYt() {
 function offerClip(timing, label, reason) {
   yt.retry = timing;
   yt.blocked = true;
+  syncPreviewBtn();
   yt.wrap?.classList.remove('on');
   clearTimeout(yt.timeout);
   focusVideo(false);
@@ -1037,6 +1025,7 @@ function setYtClip(timing, manual = false) {
           if (yt.wrap !== wrap) return;
           if (e.data === 0 && yt.hasPlayed) {
             yt.ended = true;
+            syncPreviewBtn();
             wrap.classList.remove('on');
             focusVideo(false);
             videoTools.hidden = true;
@@ -1049,6 +1038,7 @@ function setYtClip(timing, manual = false) {
             clearTimeout(yt.timeout);
             yt.retry = null;
             yt.blocked = false;
+            syncPreviewBtn();
             delete videoTools.dataset.retry;
             $('focus-video').textContent = T(document.body.classList.contains('video-only') ? 'restoreHub' : 'focusVideo');
             yt.wrap.classList.add('on');
@@ -1266,6 +1256,8 @@ const mAudio=new Audio();mAudio.volume=0.55;
 let mPrevUrl='';
 function syncPreviewBtn(){
   const b=$('m-prev');if(!b)return;
+  b.hidden=!mPrevUrl || Boolean(yt.hasPlayed && !yt.ended && !yt.blocked);
+  if(b.hidden && !mAudio.paused)mAudio.pause();
   const playing=Boolean(mPrevUrl&&!mAudio.paused&&mAudio.src===mPrevUrl);
   b.classList.toggle('playing',playing);
   b.textContent=playing?'❚❚':'▶';
@@ -1370,9 +1362,9 @@ function renderTrack(){
     bg(dockCover,coverSrc);
   }
   if(cov.dataset.src!==coverSrc){cov.dataset.src=coverSrc;cov.style.backgroundImage='';cov.textContent='♪';bg(cov,coverSrc)}
-  const prevUrl=live?'':(track?.previewUrl||lf?.trackInfo?.previewUrl||'');
+  const prevUrl=track?.previewUrl||lf?.trackInfo?.previewUrl||'';
   if(prevUrl!==mPrevUrl){if(!mAudio.paused)mAudio.pause();mPrevUrl=prevUrl}
-  const prevBtn=$('m-prev');if(prevBtn){prevBtn.hidden=!prevUrl;syncPreviewBtn()}
+  syncPreviewBtn();
   renderTrackProgress(live,track);
   const key=live&&track?(track.spotifyId||`${track.title}|${track.artist}`):'';
   if(key!==NP.key){
@@ -1418,6 +1410,7 @@ function renderLastfmPlayback(lf){
     if(!lf.trackInfo)lf.trackInfo=NP.lf.trackInfo;
     current.spotifyId ||= previous.spotifyId;
     current.timings ??= previous.timings;
+    current.previewUrl ||= previous.previewUrl;
   }
   if(current && lf.live){
     updateTrackClock(current,same?previous:null);
@@ -1595,6 +1588,7 @@ async function refreshTrackDetails(generation, key, initial, stopped){
     if(!active || !song || NP.key!==key)return;
     if(song.spotifyId && active.spotifyId ? song.spotifyId!==active.spotifyId :
        song.title!==active.title || song.artist!==active.artist)return;
+    if(song.previewUrl)active.previewUrl=song.previewUrl;
     if(song.timings?.length)active.timings=song.timings;
     if(lf.trackInfo)NP.lf.trackInfo=lf.trackInfo;
     renderTrack();
@@ -1624,7 +1618,7 @@ function renderMusic(data,revision=playbackRevision){
   if(revision===playbackRevision)renderLastfmPlayback(lf);
   else if(lf.trackInfo && lf.current && NP.lf?.current?.title===lf.current.title && NP.lf.current.artist===lf.current.artist){
     NP.lf.trackInfo=lf.trackInfo;
-    renderTrackInsights(lf.trackInfo);
+    renderTrack();
   }
 }
 async function loadMusic(initial=false){
@@ -2507,6 +2501,14 @@ draw();
 </script>
 <script type="module">
 import { startLyrics } from '/lyrics.js';
+const hub=document.querySelector('.hub');
+function fitHub(){
+  const compact=innerWidth>=900 && innerHeight<=1000 && !document.body.classList.contains('video-only');
+  const scale=compact?Math.max(.85,Math.min(1,(innerHeight-18)/hub.offsetHeight)):1;
+  hub.style.zoom=scale===1?'':scale.toFixed(3);
+}
+new ResizeObserver(fitHub).observe(hub);
+window.addEventListener('resize',fitHub);
 startLyrics(LANG,()=>{
   const current=NP.lf?.current;
   if(CFG.demo || !NP.key || !musicLive() || !current?.durationMs || !current.sampledAt)return null;

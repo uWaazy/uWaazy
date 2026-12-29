@@ -41,3 +41,42 @@ test('only looks up the active song and caches its lines across requests', async
   assert.equal((await request('fixture')).code,200);
   assert.equal(lookups,1);
 });
+
+test('browser language starts translation before the first timestamp without a click', async t => {
+  const { startLyrics } = await import('../lyrics.js');
+  const elements = new Map();
+  const element = id => {
+    if (!elements.has(id)) elements.set(id, { setAttribute() {} });
+    return elements.get(id);
+  };
+  let tick, position = 0;
+  const globals = {
+    document: { getElementById: element, addEventListener() {} },
+    navigator: { languages: ['pt-BR'] },
+    Translator: {
+      availability: async () => 'available',
+      create: async options => {
+        assert.equal(options.targetLanguage, 'pt');
+        return { translate: async text => 'PT ' + text, destroy() {} };
+      }
+    }
+  };
+  for (const [key, value] of Object.entries(globals)) {
+    const prior = Object.getOwnPropertyDescriptor(globalThis, key);
+    Object.defineProperty(globalThis, key, { configurable: true, value });
+    t.after(() => prior ? Object.defineProperty(globalThis, key, prior) : delete globalThis[key]);
+  }
+  t.mock.method(globalThis, 'setInterval', fn => { tick = fn; });
+  t.mock.method(globalThis, 'fetch', async () => Response.json({
+    key: 'fixture', language: 'en', lines: [[20000, 'First'], [30000, 'Second']]
+  }));
+  startLyrics('pt', () => ({ key: 'fixture', position }));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(element('lyric-panel').hidden, true);
+  position = 20000;
+  tick();
+  assert.equal(element('lyric-translation').textContent, 'PT First');
+  position = 30000;
+  tick();
+  assert.equal(element('lyric-translation').textContent, 'PT Second');
+});

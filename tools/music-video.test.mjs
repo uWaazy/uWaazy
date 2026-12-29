@@ -269,3 +269,19 @@ for (const mode of ['community', 'empty', 'decoy', 'wrong ISRC', 'invalid id', '
     assert(!paths.includes('recent'));
   });
 }
+test('official two-song videos accept the exact second title and keep community sync', async () => {
+  const song = { artists: [{ name: 'T.I.' }, { name: 'Justin Timberlake' }], durationMs: 276000 };
+  const title = 'Justin Timberlake - Let Me Talk To You/My Love ft. T.I.';
+  const snippet = { title, channelTitle: 'justintimberlakeVEVO', categoryId: '10',
+    description: 'Official HD Video for Medley: Let Me Talk To You / My Love by Justin Timberlake' };
+  for (const [fields, expected] of [
+    [{}, true], [{ title: title + ' (Live)' }, false], [{ title: title + ' (Audio)' }, false],
+    [{ channelTitle: 'Random' }, false], [{ title: title.replace('My Love', 'My Love Story') }, false],
+    [{ title: title.replace('T.I.', 'Another Artist') }, false]
+  ]) {
+    const item = { ...metadata, snippet: { ...snippet, ...fields }, contentDetails: { licensedContent: true, duration: 'PT6M11S' } };
+    const lookup = async url => url.includes('/search?') ? { items: [{ id: { videoId: candidate.id } }] } : { items: [item] };
+    assert.deepEqual(await officialVideos(song, 'My Love', [candidate], lookup), expected ? [candidate] : []);
+    assert.equal((await officialVideos(song, 'My Love', [], lookup)).length, Number(expected));
+  }
+});
