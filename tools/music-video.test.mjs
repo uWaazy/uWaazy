@@ -79,7 +79,25 @@ test('No Limit accepts the credited ivLyrics VEVO clip and excludes the audio up
   const lookup = async url => ({ items: new URL(url).pathname.endsWith('/search')
     ? items.map(v => ({ id: { videoId: v.id } })) : items });
   assert.deepEqual(await officialVideos(song, 'No Limit', [audio, video], lookup), [video]);
-  assert.deepEqual(await officialVideos(song, 'No Limit', [], lookup), []);
+  assert.equal((await officialVideos(song, 'No Limit', [], lookup))[0].id, video.id);
+});
+
+test('unmarked clips require community evidence or video credits on the artist channel', async () => {
+  for (const [channelTitle, description, community, accepted] of [
+    ['Test Artist', '', true, true],
+    ['TestArtistVEVO', '', true, true],
+    ['Test Artist', '', false, false],
+    ['Test Artist', 'Directed by Example', false, true],
+    ['Test Artist', 'Official audio', true, false],
+    ['Test Artist', 'Watch the official music video for Test Song', true, false],
+    ['Test Artist - Topic', '', true, false],
+    ['Fan', 'Directed by Example', true, false]
+  ]) {
+    const item = { ...metadata, snippet: { ...metadata.snippet, channelTitle, description, title: 'Test Artist - Test Song' } };
+    const result = await officialVideos(track, track.name, [candidate], async url =>
+      ({ items: new URL(url).pathname.endsWith('/videos') ? [item] : [] }), new Set(community ? [candidate.id] : []));
+    assert.equal(result.length, Number(accepted));
+  }
 });
 
 test('duration breaks search ties without reordering community suggestions', async () => {
@@ -162,7 +180,9 @@ for (const mode of ['community', 'empty', 'decoy', 'wrong ISRC', 'invalid id', '
         paths.push(searchParams.get('q'));
         return Response.json({ items: [{ id: { videoId: candidate.id } }] });
       }
-      if (path.endsWith('/videos')) return Response.json({ items: [metadata] });
+      if (path.endsWith('/videos')) return Response.json({ items: [mode === 'community'
+        ? { ...metadata, snippet: { ...metadata.snippet, title: 'Test Artist - Test Song', channelTitle: 'Test Artist' } }
+        : metadata] });
       return Response.json({});
     });
     const response = await handler({ method: 'GET', query: { clip: '1' } }, {

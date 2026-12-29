@@ -545,7 +545,7 @@ async function communityTimings(track) {
   if (!artists.length || !track.name) return [];
   const artist = artists[0];
   const spotifyId = track.externalIds?.spotify?.[0];
-  const key = 'official-v4:' + JSON.stringify([spotifyId, artists, track.name, track.durationMs]);
+  const key = 'official-v5:' + JSON.stringify([spotifyId, artists, track.name, track.durationMs]);
   if (videoRequests.has(key)) return videoRequests.get(key);
   const request = withCache('recent:' + key, 10e3, () => withSharedCache(key, 30 * 60e3, async () => {
     const cleanTitle = stripFeat(track.name);
@@ -571,6 +571,7 @@ async function communityTimings(track) {
       if (isrcSet.size >= 4) break;
     }
     const isrcs = [...isrcSet].slice(0, 4);
+    const communityIds = new Set();
     const lookups = await Promise.all(isrcs.map(async (isrc, index) => {
       const query = new URLSearchParams({ isrc });
       if (spotifyId) query.set('trackId', spotifyId);
@@ -587,6 +588,9 @@ async function communityTimings(track) {
       const videos = Array.isArray(community?.data.videos) ? [...community.data.videos] : [];
       if (best && !videos.some(v => v?.youtubeVideoId === best.youtubeVideoId)) videos.push(best);
       if (Array.isArray(match?.communityVideos)) videos.push(...match.communityVideos);
+      for (const v of videos) {
+        if (v?.youtubeVideoId && (!v.isrc || v.isrc === isrc)) communityIds.add(v.youtubeVideoId);
+      }
       if (match?.data.youtubeVideoId && !videos.some(v => v?.youtubeVideoId === match.data.youtubeVideoId)) {
         videos.push(match.data);
       }
@@ -610,7 +614,7 @@ async function communityTimings(track) {
       return true;
     });
     const candidates = merged.slice(0, 20).map(({ id, start, skips }) => ({ id, start, skips }));
-    return officialVideos(track, cleanTitle, candidates, safeJson);
+    return officialVideos(track, cleanTitle, candidates, safeJson, communityIds);
   }, videos => Array.isArray(videos) && videos.length > 0)).finally(() => videoRequests.delete(key));
   videoRequests.set(key, request);
   return request;
