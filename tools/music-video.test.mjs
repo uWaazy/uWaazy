@@ -12,17 +12,43 @@ const metadata = {
 };
 process.env.YOUTUBE_API_KEY = 'fixture';
 
-test('Shawty keeps the community offset only for the verified label and matching artist', async () => {
+test('unlisted publishers, independent artists and localized credits use metadata without audience metrics', async () => {
+  const indie = { name: 'Poeira Azul', artists: [{ name: 'Maré Norte' }], durationMs: 204000 };
+  for (const [channelTitle, title, description, licensedContent, categoryId, expected] of [
+    ['Selo Novo', 'Maré Norte - Poeira Azul (Clipe Oficial)', '', true, '10', true],
+    ['Estúdio Local', 'Maré Norte - Poeira Azul (Clipe Oficial)', 'Maré Norte • Direção de fotografia por Ana', false, '22', true],
+    ['Maré Norte Oficial', 'Poeira Azul', 'Dirigido por Ana', false, '10', true],
+    ['Maré Norte', 'Poeira Azul - Maré Norte (Music Video)', '', false, '10', true],
+    ['Selo Novo', 'Maré Norte - Poeira Azul (Official Audio)', '', true, '10', false],
+    ['Selo Novo', 'Outra Banda - Poeira Azul (Official Video)', '', true, '10', false],
+    ['Maré Norte Fans', 'Maré Norte - Poeira Azul (Official Video)', '', true, '10', false],
+    ['Estúdio Local', 'Maré Norte - Poeira Azul (Official Video)', 'Fan made', true, '10', false]
+  ]) {
+    const result = await officialVideos(indie, indie.name, [], async url => {
+      const req = new URL(url);
+      if (req.pathname.endsWith('/search')) {
+        assert.equal(req.searchParams.get('order'), 'relevance');
+        assert.equal(req.searchParams.get('maxResults'), '50');
+        assert.equal(req.searchParams.has('videoCategoryId'), false);
+        return { items: [{ id: { videoId: candidate.id } }] };
+      }
+      return { items: [{ ...metadata, snippet: { title, channelTitle, description, categoryId }, contentDetails: { licensedContent } }] };
+    });
+    assert.equal(result.length, Number(expected), title);
+  }
+});
+
+test('Shawty keeps the community offset for licensed uploads with matching artist credits', async () => {
   const song = { artists: [{ name: 'Plies' }, { name: 'T-Pain' }], durationMs: 255413 };
   const video = { id: 'RW4ms8fZDfU', start: 4.9, skips: [] };
-  const label = 'UCe4LM_eKc9ywRmVuBm5pjQg';
-  for (const [channelId, title, valid] of [
-    [label, 'Plies - Shawty (feat. T-Pain) [Official Video]', true],
-    ['unknown', 'Plies - Shawty (feat. T-Pain) [Official Video]', false],
-    [label, 'Shawty [Official Video]', false],
-    [label, 'Other - Shawty [Official Video]', false]
+  for (const [licensedContent, title, valid] of [
+    [true, 'Plies - Shawty (feat. T-Pain) [Official Video]', true],
+    [false, 'Plies - Shawty (feat. T-Pain) [Official Video]', false],
+    [true, 'Shawty [Official Video]', false],
+    [true, 'Other - Shawty [Official Video]', false]
   ]) {
-    const item = { ...metadata, id: video.id, snippet: { title, channelId, channelTitle: 'Atlantic Records', categoryId: '10' } };
+    const item = { ...metadata, id: video.id, contentDetails: { licensedContent },
+      snippet: { title, channelTitle: 'Atlantic Records', categoryId: '10' } };
     const result = await officialVideos(song, 'Shawty', [video], async url =>
       ({ items: new URL(url).pathname.endsWith('/videos') ? [item] : [] }), new Set([video.id]));
     assert.deepEqual(result, valid ? [video] : []);
@@ -236,7 +262,7 @@ for (const mode of ['community', 'empty', 'decoy', 'wrong ISRC', 'invalid id', '
       setHeader() {}, status(code) { assert.equal(code, 200); return this; }, json(body) { return body; }
     });
     assert.equal(response.lastfm.current.progressMs, 12345);
-    assert.equal(paths.includes('Test Artist Test Song official music video'), mode !== 'community');
+    assert.equal(paths.includes('Test Artist Test Song'), mode !== 'community');
     assert.deepEqual(response.lastfm.current.timings, [mode === 'community' ? candidate : { id: candidate.id, start: 0, skips: [] }]);
     assert(!paths.includes('recent'));
   });

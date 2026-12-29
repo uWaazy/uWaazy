@@ -538,13 +538,30 @@ async function videoMetadata(route, query) {
 }
 
 const videoRequests = new Map();
+let searchRetryAt = 0;
+
+async function videoJson(url, timeoutMs) {
+  const query = new URL(url);
+  if (!query.pathname.endsWith('/search')) return safeJson(url, timeoutMs);
+  const key = 'video-search:' + query.searchParams.get('q');
+  return withSharedCache(key, 7 * 86400e3, async () => {
+    if (Date.now() < searchRetryAt) return null;
+    try {
+      const data = await fetchJson(url, timeoutMs);
+      return { items: data.items?.slice(0, 50) };
+    } catch (error) {
+      if (error.message === 'HTTP 429') searchRetryAt = Date.now() + 60000;
+      return null;
+    }
+  }, data => Array.isArray(data?.items) && data.items.length > 0);
+}
 
 async function communityTimings(track) {
   const artists = track.artists?.map(a => a?.name).filter(Boolean) || [];
   if (!artists.length || !track.name) return [];
   const artist = artists[0];
   const spotifyId = track.externalIds?.spotify?.[0];
-  const key = 'official-v6:' + JSON.stringify([spotifyId, artists, track.name, track.durationMs]);
+  const key = 'official-v7:' + JSON.stringify([spotifyId, artists, track.name, track.durationMs]);
   if (videoRequests.has(key)) return videoRequests.get(key);
   const request = withCache('recent:' + key, 10e3, () => withSharedCache(key, 30 * 60e3, async () => {
     const cleanTitle = stripFeat(track.name);
@@ -613,7 +630,7 @@ async function communityTimings(track) {
       return true;
     });
     const candidates = merged.slice(0, 20).map(({ id, start, skips }) => ({ id, start, skips }));
-    return officialVideos(track, cleanTitle, candidates, safeJson, communityIds);
+    return officialVideos(track, cleanTitle, candidates, videoJson, communityIds);
   }, videos => Array.isArray(videos) && videos.length > 0)).finally(() => videoRequests.delete(key));
   videoRequests.set(key, request);
   return request;
