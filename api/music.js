@@ -255,7 +255,7 @@ async function findStatsfmTrack(title, artist) {
 async function resolveCanvasUrl(spotifyId, title = '', artist = '') {
   const key = spotifyId ? `canvas:id:${spotifyId}` : `canvas:q:${norm(artist)}|${norm(title)}`;
   if (!spotifyId && !title) return null;
-  return withCache(key, 6 * 3600e3, async () => {
+  return withCache(key, 30000, async () => {
     let tid = spotifyId || null;
     if (!tid && title) {
       const qs = new URLSearchParams({ title, artist });
@@ -264,8 +264,7 @@ async function resolveCanvasUrl(spotifyId, title = '', artist = '') {
     }
     if (!tid) return null;
     const c = await safeJson(`https://canvas.nowplaying.site/api/canvas/${encodeURIComponent(tid)}`, 3000);
-    const url = c?.canvasesList?.[0]?.canvasUrl;
-    return typeof url === 'string' && url.startsWith('https://') ? url : null;
+    return c?.canvasesList?.find(item => /^https:\/\/canvaz\.scdn\.co\/[^?#]+\.mp4(?:\?|$)/i.test(item?.canvasUrl))?.canvasUrl || null;
   });
 }
 
@@ -545,7 +544,7 @@ async function communityTimings(track) {
   if (!artists.length || !track.name) return [];
   const artist = artists[0];
   const spotifyId = track.externalIds?.spotify?.[0];
-  const key = 'official-v5:' + JSON.stringify([spotifyId, artists, track.name, track.durationMs]);
+  const key = 'official-v6:' + JSON.stringify([spotifyId, artists, track.name, track.durationMs]);
   if (videoRequests.has(key)) return videoRequests.get(key);
   const request = withCache('recent:' + key, 10e3, () => withSharedCache(key, 30 * 60e3, async () => {
     const cleanTitle = stripFeat(track.name);
@@ -1188,6 +1187,12 @@ export default async function handler(req, res) {
   res.setHeader('Vercel-CDN-Cache-Control', 'no-store');
   const forceLb = String(req.query?.provider || '').toLowerCase() === 'listenbrainz';
   const sync = req.query?.sync === '1';
+  if (req.query?.canvas === '1') {
+    const { current, failed } = await getHubPlayback(false) || {};
+    if (failed) return res.status(503).json({ canvasUrl: null });
+    const canvasUrl = current && await resolveCanvasUrl(current.spotifyId, current.title, current.artist);
+    return res.status(200).json({ spotifyId: current?.spotifyId, canvasUrl: canvasUrl || null });
+  }
   if (req.query?.clip === '1' || req.query?.position === '1') {
     const playback = await getHubPlayback(req.query?.position !== '1');
     if (playback?.failed) return res.status(503).json({ lastfm: null });

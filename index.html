@@ -92,6 +92,9 @@ html:has(body.video-only){overflow:hidden}
 #clip-dock .video-tools #focus-video:hover{color:var(--live);border-color:var(--live)}
 #clip-dock .video-tools #focus-video::before{transform:translateY(3px) rotate(45deg)}
 #clip-dock .track-copy{gap:3px}
+#dock-track{display:flex;align-items:center;gap:12px;min-width:0;flex:1;width:100%}
+#dock-cover{width:58px;aspect-ratio:1;flex:none;background:center/cover no-repeat;border-radius:12px}
+#dock-track .track-copy{padding-right:10px}
 @media(max-width:600px){#clip-dock{flex-direction:column;padding-inline:14px}#clip-dock .track-copy{width:100%}}
 @media(prefers-reduced-motion:reduce){body .hub,body.video-only .hub,body.video-only #clip-dock{transition:none}}
 .video-only .track-copy .track-state{color:var(--live)}
@@ -186,6 +189,8 @@ a{color:inherit;text-decoration:none}
   transform:scale(var(--np-s,.88));transform-origin:0 0;pointer-events:none;opacity:0;transition:opacity .5s}
 .track-view:not(.live) .ta-np{opacity:0!important}
 .track-view.live .ta-cover{inset:0;border-radius:inherit}
+#track-canvas{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;pointer-events:none;opacity:0;transition:opacity .2s}
+.track-view.live #track-canvas.ready{opacity:1}
 .track-copy{min-width:0;flex:1;display:flex;flex-direction:column;gap:6px}
 .track-state{display:inline-flex;align-items:center;gap:8px;font-size:10.5px;letter-spacing:.12em;font-weight:700;color:var(--muted);text-transform:uppercase}
 .track-view.live .track-state{color:var(--live)}
@@ -440,7 +445,7 @@ canvas{display:block;width:100%;height:auto;image-rendering:pixelated;touch-acti
 </head>
 <body>
 <div class="bgfx" aria-hidden="true"><div class="bgl" id="bg1"></div><div class="bgl" id="bg2"></div></div>
-<div id="clip-dock"></div>
+<div id="clip-dock"><div id="dock-track"><div id="dock-cover" aria-hidden="true" hidden></div></div></div>
 <main class="hub">
   <header class="head">
     <div class="who">
@@ -1093,13 +1098,15 @@ function focusVideo(active) {
       yt.audioWanted = true;
       applyClipAudio();
     }
-    $('clip-dock').append(trackCopy, videoTools);
+    $('dock-track').append(trackCopy);
+    $('clip-dock').append(videoTools);
   }
   else {
     trackHome.append(trackCopy);
     toolsHome.append(videoTools);
   }
   document.body.classList.toggle('video-only', active);
+  syncCanvasPlayback();
   $('clip-blur').disabled = active;
   document.querySelector('.hub').inert = active;
   $('focus-video').textContent = T(active ? 'restoreHub' : 'focusVideo');
@@ -1279,6 +1286,48 @@ function renderTrackProgress(live,track){
   };
   box.hidden=false;up();mtick=setInterval(up,1000);
 }
+let canvasRequest, canvasRetryAt=0, canvasAttempts=0;
+function syncCanvasPlayback(){
+  const video=$('track-canvas');
+  if(!video)return;
+  if(document.hidden || document.body.classList.contains('video-only'))video.pause();
+  else if(video.paused)video.play().catch(()=>video.classList.remove('ready'));
+}
+document.addEventListener('visibilitychange',syncCanvasPlayback);
+function mountCanvas(url){
+  if(!url || $('track-canvas'))return;
+  const video=document.createElement('video');
+  video.id='track-canvas';
+  video.muted=true;
+  video.defaultMuted=true;
+  video.loop=true;
+  video.playsInline=true;
+  video.disablePictureInPicture=true;
+  video.setAttribute('aria-hidden','true');
+  video.onplaying=()=>video.classList.add('ready');
+  video.onerror=()=>video.remove();
+  $('track-art').append(video);
+  video.src=url;
+  syncCanvasPlayback();
+}
+function renderCanvas(key,track,lf){
+  if(!key || track.paused || $('track-canvas'))return;
+  const url=track.canvasUrl || lf.trackInfo?.canvasUrl;
+  if(url && !canvasAttempts){
+    canvasAttempts++;
+    canvasRetryAt=Date.now()+5000;
+    return mountCanvas(url);
+  }
+  if(!track.spotifyId || canvasRequest || canvasAttempts>=2 || Date.now()<canvasRetryAt)return;
+  const request=new AbortController();
+  canvasRequest=request;
+  canvasAttempts++;
+  canvasRetryAt=Date.now()+35000;
+  fetch('/api/music?canvas=1',{cache:'no-store',signal:AbortSignal.any([request.signal,AbortSignal.timeout(7500)])})
+    .then(r=>r.ok?r.json():null).then(data=>{
+      if(request===canvasRequest && NP.key===key && data?.spotifyId===track.spotifyId)mountCanvas(data.canvasUrl);
+    }).catch(()=>{}).finally(()=>{if(canvasRequest===request)canvasRequest=null});
+}
 function renderTrack(){
   const lf=NP.lf,live=musicLive();
   const track=lf?(live?(lf.current||lf.lastTrack):(lf.lastTrack||lf.current)):null;
@@ -1287,6 +1336,13 @@ function renderTrack(){
   $('track-title').textContent=lf?(track?.title||T('noTrack')):T('lfLoading');
   $('track-artist').textContent=lf?(track?.artist||T('noScrobbles')):T('lfChecking');
   const cov=$('ta-cover'),coverSrc=track?.image||'';
+  const dockCover=$('dock-cover');
+  if(dockCover.dataset.src!==coverSrc){
+    dockCover.dataset.src=coverSrc;
+    dockCover.hidden=!coverSrc;
+    dockCover.style.backgroundImage='';
+    bg(dockCover,coverSrc);
+  }
   if(cov.dataset.src!==coverSrc){cov.dataset.src=coverSrc;cov.style.backgroundImage='';cov.textContent='♪';bg(cov,coverSrc)}
   const prevUrl=live?'':(track?.previewUrl||lf?.trackInfo?.previewUrl||'');
   if(prevUrl!==mPrevUrl){if(!mAudio.paused)mAudio.pause();mPrevUrl=prevUrl}
@@ -1294,12 +1350,18 @@ function renderTrack(){
   renderTrackProgress(live,track);
   const key=live&&track?(track.spotifyId||`${track.title}|${track.artist}`):'';
   if(key!==NP.key){
+    canvasRequest?.abort();
+    canvasRequest=null;
+    canvasRetryAt=canvasAttempts=0;
+    const oldCanvas=$('track-canvas');
+    if(oldCanvas){oldCanvas.pause();oldCanvas.removeAttribute('src');oldCanvas.load();oldCanvas.remove()}
     NP.key=key;
     yt.failed.clear();
     yt.external=null;
     if(yt.wrap && key)clearYt(true);
     if(!key)clearNp();
   }
+  renderCanvas(key,track,lf);
   const enabled=!document.body.classList.contains('no-bg');
   const full=enabled&&!NP.off;
   const timings=Array.isArray(track?.timings)?track.timings.filter(t=>t&&/^[\w-]{11}$/.test(t.id)):[];

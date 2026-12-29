@@ -8,6 +8,25 @@ const query = handler => handler({ method: 'GET', query: { position: '1' } }, {
 });
 const stats = () => Response.json({ item: { track, isPlaying: true, progressMs: 8000 } });
 
+test('Canvas uses the playing Spotify ID, skips still images and avoids clip searches', async t => {
+  const { default: handler } = await import('../api/music.js?canvas-test');
+  const calls = [];
+  const spotifyId = '3U4isOIWM3VvDubwSI3y7a';
+  const canvasUrl = 'https://canvaz.scdn.co/upload/test.cnvs.mp4';
+  t.mock.method(globalThis, 'fetch', async url => {
+    calls.push(new URL(url).pathname);
+    if (url.endsWith('/current')) return Response.json({ item: { isPlaying: true, progressMs: 10,
+      track: { ...track, externalIds: { spotify: [spotifyId] } } } });
+    return Response.json({ canvasesList: [{ canvasUrl: 'https://example.org/art.jpg' }, { canvasUrl }] });
+  });
+  const result = await handler({ method: 'GET', query: { canvas: '1' } }, {
+    setHeader() {}, status() { return this; }, json(value) { return value; }
+  });
+  assert.deepEqual(result, { spotifyId, canvasUrl });
+  assert.equal(calls.length, 2);
+  assert.equal(calls[1], '/api/canvas/' + spotifyId);
+});
+
 test('position excludes rankings and video lookups, coalesces requests and updates after TTL', async t => {
   const { default: handler } = await import('../api/music.js?position');
   const calls = [];

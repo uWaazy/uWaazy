@@ -12,6 +12,36 @@ const metadata = {
 };
 process.env.YOUTUBE_API_KEY = 'fixture';
 
+test('Shawty keeps the community offset only for the verified label and matching artist', async () => {
+  const song = { artists: [{ name: 'Plies' }, { name: 'T-Pain' }], durationMs: 255413 };
+  const video = { id: 'RW4ms8fZDfU', start: 4.9, skips: [] };
+  const label = 'UCe4LM_eKc9ywRmVuBm5pjQg';
+  for (const [channelId, title, valid] of [
+    [label, 'Plies - Shawty (feat. T-Pain) [Official Video]', true],
+    ['unknown', 'Plies - Shawty (feat. T-Pain) [Official Video]', false],
+    [label, 'Shawty [Official Video]', false],
+    [label, 'Other - Shawty [Official Video]', false]
+  ]) {
+    const item = { ...metadata, id: video.id, snippet: { title, channelId, channelTitle: 'Atlantic Records', categoryId: '10' } };
+    const result = await officialVideos(song, 'Shawty', [video], async url =>
+      ({ items: new URL(url).pathname.endsWith('/videos') ? [item] : [] }), new Set([video.id]));
+    assert.deepEqual(result, valid ? [video] : []);
+  }
+});
+
+test('Day N Nite matches the artist original without the subtitle, excluding the remix', async () => {
+  const song = { artists: [{ name: 'Kid Cudi' }], durationMs: 221000 };
+  const item = { ...metadata, id: 'VrDfSZ_6f4U', snippet: { categoryId: '10', channelTitle: 'KidCudiVEVO',
+    title: "Kid Cudi - Day 'N' Nite", description: "REMASTERED IN HD! Official Music Video for Day 'N' Nite performed by Kid Cudi." } };
+  const remix = { ...metadata, id: 'qguIE70C4c4', snippet: { categoryId: '10', channelTitle: 'Ministry of Sound',
+    title: "Kid Cudi Vs Crookers - Day 'N' Nite (Uncut Version)" } };
+  for (const [subtitle, valid] of [['Nightmare', true], ['Crookers Remix', false], ['Live', false]]) {
+    const result = await officialVideos(song, "Day 'N' Nite (" + subtitle + ')', [{ ...candidate, id: remix.id }], async url =>
+      ({ items: new URL(url).pathname.endsWith('/search') ? [{ id: { videoId: item.id } }] : [item, remix] }), new Set([remix.id]));
+    assert.deepEqual(result.map(v => v.id), valid ? [item.id] : []);
+  }
+});
+
 for (const [name, changes, accepted] of [
   ['official', {}, true],
   ['description', { title: 'Test Artist - Test Song', description: 'The official music video for Test Song by Test Artist' }, true],
