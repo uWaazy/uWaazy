@@ -440,6 +440,8 @@ canvas{display:block;width:100%;height:auto;image-rendering:pixelated;touch-acti
 #lyric-panel[hidden],#lyric-panel [hidden]{display:none}
 .lyric-copy{flex:1;min-width:0;text-align:center;overflow-wrap:anywhere;text-wrap:balance}
 #lyric-line{font-size:16px;font-weight:700;line-height:1.28}
+#lyric-credit{display:block;color:var(--text);font-size:10px;line-height:1.25;margin-top:4px}
+#lyric-credit img{height:13px;filter:invert(1);vertical-align:middle;margin:0 5px}
 #lyric-translation{font-size:14px;line-height:1.35;margin-top:3px;color:#99f6e4}
 #lyric-toggle{display:flex;align-items:center;gap:5px;padding:7px 10px;border-radius:18px;border:1px solid #ffffff30;background:#090b1080;color:#d0d5df;cursor:pointer;font:inherit;font-size:11px;font-weight:600}
 #lyric-toggle[aria-pressed=true]{color:var(--live);border-color:#34d39980}
@@ -553,6 +555,7 @@ canvas{display:block;width:100%;height:auto;image-rendering:pixelated;touch-acti
           <div class="lyric-copy">
             <div id="lyric-line" dir="auto"></div>
             <div id="lyric-translation" dir="auto" hidden></div>
+            <a id="lyric-credit" target="_blank" rel="noopener noreferrer" hidden>Lyrics powered by<img src="/assets/musixmatch.png" alt="Musixmatch"><span></span></a>
           </div>
           <button type="button" id="lyric-toggle" aria-pressed="false" hidden>
             <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 5h12M9 2v3m4 0Q11 14 3 17M5 9q2 4 6 6m2 6 4.5-11L22 21m-7.5-4h6"/></svg>

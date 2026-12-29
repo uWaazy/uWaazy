@@ -40,6 +40,7 @@ export function startLyrics(lang, playback) {
   const original = document.getElementById('lyric-line');
   const translated = document.getElementById('lyric-translation');
   const toggle = document.getElementById('lyric-toggle');
+  const credit = document.getElementById('lyric-credit');
   const target = targetLanguage(lang);
   const [label, preparing, unavailable] = copy[lang] || copy.en;
   const name = new Intl.DisplayNames([lang], { type: 'language' }).of(target);
@@ -52,7 +53,20 @@ export function startLyrics(lang, playback) {
   function paint(s) {
     if (session !== s) return;
     const text = s.lines[s.index]?.[1] || '';
-    const secondary = enabled && !toggle.hidden && (s.error || s.translations.get(text) || preparing);
+    const secondary = enabled && !toggle.hidden && (s.lines[s.index]?.[2] || s.error || s.translations.get(text) || preparing);
+    if (text && s.musixmatch) {
+      if (!s.viewed) {
+        credit.href = s.musixmatch.link;
+        credit.querySelector('span').textContent = s.musixmatch.copyright;
+        s.viewed = true;
+      }
+      const pixel = enabled ? 1 : 0;
+      if (!s.tracked.has(pixel)) {
+        new Image().src = s.musixmatch.pixels[pixel];
+        s.tracked.add(pixel);
+      }
+    }
+    credit.hidden = !s.musixmatch;
     panel.hidden = !text;
     original.textContent = text;
     translated.hidden = !secondary;
@@ -61,7 +75,7 @@ export function startLyrics(lang, playback) {
   }
 
   async function translateAhead(s) {
-    if (!enabled || toggle.hidden || s.busy || s.error) return;
+    if (!enabled || toggle.hidden || s.busy || s.error || s.musixmatch) return;
     s.busy = true;
     try {
       s.engine ||= await translator(s.language, target);
@@ -93,13 +107,15 @@ export function startLyrics(lang, playback) {
 
   async function load(s) {
     try {
-      const response = await fetch('/api/lyrics?key=' + encodeURIComponent(s.key), {
+      const response = await fetch('/api/lyrics?' + new URLSearchParams({ key: s.key, lang: target }), {
         cache: 'no-store', signal: AbortSignal.any([s.abort.signal, AbortSignal.timeout(9500)])
       });
       if (!response.ok) throw new Error('Lyrics unavailable');
       const data = await response.json();
       if (session !== s || data.key !== s.key || !data.lines?.length) return;
       s.lines = data.lines;
+      s.musixmatch = data.musixmatch;
+      s.tracked = new Set();
       s.index = -2;
       s.language = data.language;
       original.lang = data.language || '';

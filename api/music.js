@@ -513,6 +513,7 @@ async function getStatsfmRecent(currentOnly = false, resolveVideo = true) {
     if (!live && cur.source === 'spotify') return { stopped: true };
     if (!current || !current.durationMs || !current.sampledAt) return null;
     current.spotifyId = curTr.externalIds?.spotify?.[0];
+    current.isrc = curTr.isrc;
     current.source = cur.source;
     return { current, timings: resolveVideo ? communityTimings(curTr).catch(() => null) : null };
   }

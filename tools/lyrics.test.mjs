@@ -80,3 +80,34 @@ test('browser language starts translation before the first timestamp without a c
   tick();
   assert.equal(element('lyric-translation').textContent, 'PT Second');
 });
+
+test('Musixmatch requires matching locale, territory and timestamps and keeps the key server-side', async t => {
+  const { musixmatch } = await import('../api/lyrics.js');
+  const song = { ...track, spotifyId: 'a'.repeat(22) };
+  const tr = { selected_language:'pt', subtitle_body:'[00:01]Um\n[00:03]Dois', pixel_tracking_url:'https://tracking.musixmatch.com/tr' };
+  const subtitle = { subtitle_body:'[00:01]One\n[00:03]Two', subtitle_translated:tr, subtitle_language:'en',
+    lyrics_copyright:'Example', subtitle_length:90, region_restriction:{allowed:['XW'], blocked:['IT']},
+    pixel_tracking_url:'https://tracking.musixmatch.com/original' };
+  t.mock.method(globalThis, 'fetch', async url => {
+    const query = new URL(url).searchParams;
+    assert.equal(query.get('track_spotify_id'), song.spotifyId);
+    assert.equal(query.get('apikey'), 'test-only');
+    const body = url.includes('track.get?') ? {track:{track_share_url:'https://www.musixmatch.com/lyrics/example'}} : {subtitle};
+    return Response.json({message:{header:{status_code:200},body}});
+  });
+  const original = process.env.MUSIXMATCH_API_KEY;
+  t.after(() => { if (original === undefined) delete process.env.MUSIXMATCH_API_KEY; else process.env.MUSIXMATCH_API_KEY = original; });
+  delete process.env.MUSIXMATCH_API_KEY;
+  assert.equal(await musixmatch(song,'pt','BR'),null);
+  process.env.MUSIXMATCH_API_KEY='test-only';
+  const result = await musixmatch(song,'pt','BR');
+  assert.deepEqual(result.lines, [[1000,'One','Um'],[3000,'Two','Dois']]);
+  assert.ok(!JSON.stringify(result).includes('test-only'));
+  assert.equal(await musixmatch(song,'pt','IT'),null);
+  assert.equal(await musixmatch(song,'es','BR'),null);
+  tr.restricted=1;
+  assert.equal(await musixmatch(song,'pt','BR'),null);
+  tr.restricted=0;
+  tr.subtitle_body='[00:02]Um\n[00:03]Dois';
+  assert.equal(await musixmatch(song,'pt','BR'),null);
+});
