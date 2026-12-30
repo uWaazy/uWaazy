@@ -2082,7 +2082,7 @@ async function loadGithub(){
 
 const PLAT={youtube:{name:'YouTube',slug:'youtube',color:'FF0000'},twitch:{name:'Twitch',slug:'twitch',color:'9146FF'},kick:{name:'Kick',slug:'kick',color:'53FC18'},tiktok:{name:'TikTok',slug:'tiktok',color:'FFFFFF'}};
 const platIcon=k=>`https://cdn.simpleicons.org/${PLAT[k].slug}/${PLAT[k].color}`;
-const LIVE={shown:false};
+const LIVE={shown:false,request:0,checkedAt:0,lastSuccess:0};
 function setLiveThumb(img,main,fallback){
   img.onerror=()=>{img.onerror=null;if(fallback&&img.getAttribute('src')!==fallback)img.src=fallback;else img.removeAttribute('src')};
   const want=main||fallback||'';
@@ -2116,16 +2116,27 @@ function renderLive(d){
     const tx=document.createElement('span');tx.textContent=c.text;
     row.append(ic,who,tx);box.append(row);
   });
-  if(!LIVE.shown){LIVE.shown=true;wrap.inert=false;wrap.setAttribute('aria-hidden','false');requestAnimationFrame(()=>wrap.classList.add('show'))}
+  if(!LIVE.shown){LIVE.shown=true;wrap.inert=false;wrap.setAttribute('aria-hidden','false');requestAnimationFrame(()=>{if(LIVE.shown)wrap.classList.add('show')})}
 }
 const DEMO_LIVE={live:true,featured:{platform:'youtube',channel:'uwaazy',url:'https://www.youtube.com/@uwaazy',title:'Rally no Le Mans Ultimate — corrida valendo!',thumb:null,game:'Le Mans Ultimate',viewers:128},others:[{platform:'twitch',url:'https://www.twitch.tv/uwaazy'},{platform:'kick',url:'https://kick.com/uwaazy'}],comments:[{platform:'youtube',author:'Rafa',text:'que corrida boa!'},{platform:'twitch',author:'Mari',text:'manda salve pro chat'},{platform:'tiktok',author:'jota',text:'primeira vez aqui, curti'}]};
 async function loadLive(){
+  const request=++LIVE.request;
   try{
     if(Q.has('livedemo')){renderLive(DEMO_LIVE);return}
-    const r=await fetch('/api/live',{cache:'no-store'});
-    if(!r.ok)return;
-    renderLive(await r.json());
-  }catch{}
+    const r=await fetch('/api/live',{cache:'no-store',signal:AbortSignal.timeout(16000)});
+    if(!r.ok)throw new Error('Live status unavailable');
+    const data=await r.json();
+    const checkedAt=Date.parse(data.checkedAt);
+    if(request!==LIVE.request)return;
+    if(Number.isFinite(checkedAt)){
+      if(checkedAt<=LIVE.checkedAt)throw new Error('Stale live status');
+      LIVE.checkedAt=checkedAt;
+    }
+    LIVE.lastSuccess=Date.now();
+    renderLive(data);
+  }catch{
+    if(request===LIVE.request && Date.now()-LIVE.lastSuccess>120000)renderLive(null);
+  }
 }
 
 initTexts();

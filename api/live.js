@@ -19,7 +19,6 @@ const KICK_ID = env('KICK_CLIENT_ID');
 const KICK_SECRET = env('KICK_CLIENT_SECRET');
 const PRIORITY = ['youtube', 'twitch', 'kick', 'tiktok'];
 const YT_HEADERS = { 'User-Agent': UA_BROWSER, 'Accept-Language': 'en-US,en;q=0.9', Cookie: 'CONSENT=YES+cb.20210328-17-p0.en+FX+417; SOCS=CAI' };
-const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 async function fetchText(url, { headers = {}, ms = 3500, method = 'GET', body } = {}) {
   const r = await fetch(url, { method, headers, body, redirect: 'follow', signal: AbortSignal.timeout(ms) });
@@ -65,7 +64,9 @@ async function ytProbe(handle) {
   const vd = pr?.videoDetails;
   const mf = pr?.microformat?.playerMicroformatRenderer;
   if (vd?.channelId) ownChannelIds.add(vd.channelId);
-  if (!vd || vd.isLive !== true || mf?.liveBroadcastDetails?.isLiveNow === false) return { status: 'offline' };
+  const broadcast = mf?.liveBroadcastDetails;
+  if (!vd?.videoId || broadcast?.endTimestamp || broadcast?.isLiveNow === false ||
+      !(vd.isLive === true || broadcast?.isLiveNow === true)) return { status: 'offline' };
   const data = extractJson(r.text, 'ytInitialData = ') || extractJson(r.text, 'ytInitialData=');
   const box = findKey(data, 'richMetadataRenderer', m => m?.style === 'RICH_METADATA_RENDERER_STYLE_BOX_ART');
   const game = box?.title?.simpleText || box?.title?.runs?.[0]?.text || null;
@@ -197,7 +198,12 @@ async function chatFor(item) {
   if (item.platform === 'youtube' && item.videoId) {
     return cachedChat('yt:' + item.videoId, YT_KEY ? 45000 : 20000, () => (YT_KEY ? ytChatApi(item.videoId) : ytChatScrape(item.videoId)));
   }
-  if (item.platform === 'twitch') return cachedChat('tw:' + item.channel, 12000, () => twChat(item.channel));
+  if (item.platform === 'twitch') {
+    const start = Date.parse(item.startedAt);
+    if (!Number.isFinite(start)) return [];
+    const messages = await cachedChat('tw:' + item.channel + ':' + start, 12000, () => twChat(item.channel));
+    return messages.filter(message => message.at >= start);
+  }
   return [];
 }
 const isOwnMessage = m => !m.text || m.owner || isOwnName(m.author) || isOwnName(m.login) || (m.channelId && m.platform === 'youtube' && ownChannelIds.has(m.channelId));
@@ -211,8 +217,15 @@ async function probe(platform, channel, fn, offlineTtl) {
   if (hit && Date.now() - hit.at < ttl) return hit.res;
   const t0 = Date.now();
   let res;
-  try { res = await Promise.race([fn(), sleep(4800).then(() => ({ status: 'error', error: 'timeout' }))]); }
+  let timer;
+  try {
+    const timeout = new Promise(resolve => {
+      timer = setTimeout(() => resolve({ status: 'error', error: 'timeout' }), 4800);
+    });
+    res = await Promise.race([fn(), timeout]);
+  }
   catch (e) { res = { status: 'error', error: String(e?.message || e).slice(0, 120) }; }
+  finally { clearTimeout(timer); }
   res = { platform, channel, ...res, ms: Date.now() - t0 };
   if (res.status === 'live') lastLive.set(key, { at: Date.now(), res });
   else if (res.status === 'error') {
@@ -231,7 +244,8 @@ async function collect() {
     CFG.kick ? probe('kick', CFG.kick, () => kickProbe(CFG.kick), 25000) : null,
     CFG.tiktok ? probe('tiktok', CFG.tiktok, () => tiktokProbe(CFG.tiktok), 45000) : null
   ].filter(Boolean));
-  const live = probes.filter(p => p.status === 'live').sort((a, b) => PRIORITY.indexOf(a.platform) - PRIORITY.indexOf(b.platform));
+  const live = probes.filter(p => p.status === 'live').sort((a, b) =>
+    Number(!!a.held) - Number(!!b.held) || PRIORITY.indexOf(a.platform) - PRIORITY.indexOf(b.platform));
   const featured = live[0] || null;
   const chats = await Promise.all(live.map(chatFor));
   const comments = chats.flat().filter(m => !isOwnMessage(m)).sort((a, b) => a.at - b.at).slice(-3)
@@ -302,7 +316,7 @@ export default async function handler(req, res) {
       try {
         const parsed = JSON.parse(raw);
         if (parsed && parsed.checkedAt && Date.now() - Date.parse(parsed.checkedAt) < 15000) {
-          snapshot = { at: Date.now(), data: parsed };
+          snapshot = { at: Date.parse(parsed.checkedAt), data: parsed };
           const { _probes, ...out } = parsed;
           return res.status(200).json(out);
         }
@@ -316,7 +330,7 @@ export default async function handler(req, res) {
     rcmd(['SET', 'hub:live:snap', JSON.stringify(out), 'EX', 25]).catch(() => {});
     return res.status(200).json(debug ? { ...out, _debug: { probes: _probes, keys: { youtubeApi: !!YT_KEY, twitchApi: !!(TW_ID && TW_SECRET), kickApi: !!(KICK_ID && KICK_SECRET) } } } : out);
   } catch (e) {
-    if (snapshot.data) { const { _probes, ...out } = snapshot.data; return res.status(200).json(out); }
+    if (snapshot.data && Date.now() - snapshot.at < 120000) { const { _probes, ...out } = snapshot.data; return res.status(200).json(out); }
     return res.status(200).json({ live: false, featured: null, others: [], comments: [] });
   }
 }
