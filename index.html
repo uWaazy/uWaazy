@@ -438,6 +438,7 @@ canvas{display:block;width:100%;height:auto;image-rendering:pixelated;touch-acti
 @media(prefers-reduced-motion:reduce){.pill.live::before,.bgl,.ti-heart{animation:none}.bar span,.bgl{transition:none}}
 #lyric-panel{margin-top:8px;padding:10px 14px;display:flex;align-items:center;gap:12px;background:#12151a70;border:1px solid #ffffff16;border-radius:14px;color:#fff}
 #lyric-panel[hidden],#lyric-panel [hidden]{display:none}
+#lyric-home #lyric-translation,#lyric-home #lyric-toggle{display:none}
 .lyric-copy{flex:1;min-width:0;text-align:center;overflow-wrap:anywhere;text-wrap:balance}
 #lyric-line{font-size:16px;font-weight:700;line-height:1.28}
 #lyric-credit{display:block;color:var(--text);font-size:10px;line-height:1.25;margin-top:4px}
@@ -448,7 +449,7 @@ canvas{display:block;width:100%;height:auto;image-rendering:pixelated;touch-acti
 #lyric-toggle:disabled{cursor:wait}
 #clip-dock #lyric-panel{position:absolute;bottom:calc(100% + 24px);left:50%;transform:translateX(-50%);width:min(820px,calc(100vw - 32px));background:linear-gradient(90deg,transparent,#07070785 24%,#07070785 76%,transparent);border:0;text-shadow:0 2px 6px #000,0 0 14px #000}
 #clip-dock #lyric-line{font-size:clamp(19px,2vw,30px)}
-#clip-dock #lyric-translation{font-size:clamp(15px,1.45vw,21px)}
+#clip-dock #lyric-translation{font-size:clamp(15px,1.45vw,21px);font-weight:600;margin-top:5px}
 #clip-dock #lyric-toggle{position:absolute;bottom:100%;right:0}
 @media(min-width:900px) and (max-height:1000px){
   body{padding-block:8px}
@@ -1125,6 +1126,7 @@ function focusVideo(active) {
   }
   document.body.classList.toggle('video-only', active);
   $(active?'clip-dock':'lyric-home').append($('lyric-panel'));
+  document.dispatchEvent(new Event('hubviewchange'));
   syncCanvasPlayback();
   $('clip-blur').disabled = active;
   document.querySelector('.hub').inert = active;
@@ -2514,7 +2516,7 @@ function startLoop(){lastT=0;acc=0;if(!game.looping){game.looping=true;requestAn
 draw();
 </script>
 <script type="module">
-import { startLyrics } from '/lyrics.js';
+import { startLyrics, lyricPosition } from '/lyrics.js';
 const hub=document.querySelector('.hub');
 function fitHub(){
   const compact=innerWidth>=900 && innerHeight<=1000 && !document.body.classList.contains('video-only');
@@ -2526,8 +2528,9 @@ window.addEventListener('resize',fitHub);
 startLyrics(LANG,()=>{
   const current=NP.lf?.current;
   if(CFG.demo || !NP.key || !musicLive() || !current?.durationMs || !current.sampledAt)return null;
-  const position=trackPosition(current);
-  return position<current.durationMs ? {key:NP.key,position} : null;
+  const musicMs=trackPosition(current);
+  if(musicMs>=current.durationMs)return null;
+  return {key:NP.key,position:lyricPosition(yt,musicMs),minimized:document.body.classList.contains('video-only')};
 });
 </script>
 </body>

@@ -1,7 +1,23 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import lyrics, { parseLrc, selectLyrics } from '../api/lyrics.js';
-import { lineAt } from '../lyrics.js';
+import { lineAt, lyricPosition } from '../lyrics.js';
+
+test('visible clip supplies the clock including intro and overlapping cuts', () => {
+  let time = 1;
+  const video = {
+    ready: true, wrap: { classList: { contains: name => name === 'on' } },
+    player: { getCurrentTime: () => time },
+    timing: { start: 4.9, skips: [{ start: 8, end: 12 }, { start: 11, end: 13 }] }
+  };
+  for (const [seconds, expected] of [[1,-1],[4.9,0],[7,2100],[8,-1],[12,-1],[13,3100],[14,4100],[5,100]]) {
+    time = seconds;
+    assert.equal(lyricPosition(video, 55000), expected);
+  }
+  assert.equal(lyricPosition({ ...video, blocked: true }, 55000), 55000);
+  assert.equal(lyricPosition({ ...video, wrap: null }, 55000), 55000);
+  assert.equal(lyricPosition({ ...video, timing: null }, 55000), 5000);
+});
 
 const track = { title: 'Example', artist: 'Example Artist', album: 'Album', durationMs: 90000 };
 const row = { trackName: track.title, artistName: track.artist, albumName: track.album, duration: 90,
@@ -49,7 +65,8 @@ test('browser language starts translation before the first timestamp without a c
     if (!elements.has(id)) elements.set(id, { setAttribute() {} });
     return elements.get(id);
   };
-  let tick, position = 0;
+  let tick, position = 0, minimized = false;
+  const requests = [];
   const globals = {
     document: { getElementById: element, addEventListener() {} },
     navigator: { languages: ['pt-BR'] },
@@ -57,7 +74,7 @@ test('browser language starts translation before the first timestamp without a c
       availability: async () => 'available',
       create: async options => {
         assert.equal(options.targetLanguage, 'pt');
-        return { translate: async text => 'PT ' + text, destroy() {} };
+        return { translate: async text => { requests.push(text); return 'PT ' + text; }, destroy() {} };
       }
     }
   };
@@ -68,17 +85,40 @@ test('browser language starts translation before the first timestamp without a c
   }
   t.mock.method(globalThis, 'setInterval', fn => { tick = fn; });
   t.mock.method(globalThis, 'fetch', async () => Response.json({
-    key: 'fixture', language: 'en', lines: [[20000, 'First'], [30000, 'Second']]
+    key: 'fixture', language: 'en', lines: [[20000, 'First'], [30000, 'Second'],
+      [40000,'A'], [50000,'B'], [60000,'C'], [70000,'D'], [80000,'First'], [90000,'Last']]
   }));
-  startLyrics('pt', () => ({ key: 'fixture', position }));
+  startLyrics('pt', () => ({ key: 'fixture', position, minimized }));
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(element('lyric-panel').hidden, true);
+  assert.deepEqual(requests, ['First','Second','A','B','C','D','Last']);
   position = 20000;
   tick();
+  assert.equal(element('lyric-line').textContent, 'First');
+  assert.equal(element('lyric-translation').hidden, true);
+  assert.equal(element('lyric-toggle').hidden, true);
+  minimized = true;
+  tick();
+  assert.equal(element('lyric-toggle').hidden, false);
+  assert.equal(element('lyric-line').textContent, 'First');
   assert.equal(element('lyric-translation').textContent, 'PT First');
   position = 30000;
   tick();
   assert.equal(element('lyric-translation').textContent, 'PT Second');
+  minimized = false;
+  tick();
+  assert.equal(element('lyric-translation').textContent, '');
+  assert.equal(element('lyric-line').textContent, 'Second');
+  minimized = true;
+  position = 90000;
+  tick();
+  assert.equal(element('lyric-line').textContent, 'Last');
+  assert.equal(element('lyric-translation').textContent, 'PT Last');
+  element('lyric-toggle').onclick();
+  assert.equal(element('lyric-translation').hidden, true);
+  element('lyric-toggle').onclick();
+  assert.equal(element('lyric-translation').textContent, 'PT Last');
+  assert.equal(requests.length, 7);
 });
 
 test('Musixmatch requires matching locale, territory and timestamps and keeps the key server-side', async t => {

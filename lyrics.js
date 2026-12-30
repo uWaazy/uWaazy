@@ -14,6 +14,28 @@ export function lineAt(lines, ms) {
   return lo - 1;
 }
 
+export function lyricPosition(video, musicMs) {
+  if (!video.ready || !video.wrap?.classList.contains('on') || video.blocked || video.ended) return musicMs;
+  let seconds;
+  try {
+    seconds = video.player.getCurrentTime();
+  } catch {
+    return musicMs;
+  }
+  if (!Number.isFinite(seconds) || seconds < 0) return musicMs;
+  // LRC timestamps exclude the video intro and the segments skipped by clipPosition.
+  let boundary = video.timing?.start || 0;
+  if (seconds < boundary) return -1;
+  let elapsed = seconds - boundary;
+  for (const { start, end } of video.timing?.skips || []) {
+    if (seconds < start) break;
+    if (seconds < end) return -1;
+    elapsed -= Math.max(0, end - Math.max(start, boundary));
+    boundary = Math.max(boundary, end);
+  }
+  return Math.round(elapsed * 1000);
+}
+
 function targetLanguage(lang) {
   return (navigator.languages?.[0] || navigator.language || lang).split('-')[0].toLowerCase();
 }
@@ -53,14 +75,17 @@ export function startLyrics(lang, playback) {
   function paint(s) {
     if (session !== s) return;
     const text = s.lines[s.index]?.[1] || '';
-    const secondary = enabled && !toggle.hidden && (s.lines[s.index]?.[2] || s.error || s.translations.get(text) || preparing);
+    toggle.hidden = !s.minimized || !s.language || s.language === target;
+    const showTranslation = enabled && !toggle.hidden;
+    const secondary = showTranslation && (s.lines[s.index]?.[2] || s.translations.get(text));
+    toggle.title = s.error || (showTranslation && !secondary ? preparing : label + ' ' + name);
     if (text && s.musixmatch) {
       if (!s.viewed) {
         credit.href = s.musixmatch.link;
         credit.querySelector('span').textContent = s.musixmatch.copyright;
         s.viewed = true;
       }
-      const pixel = enabled ? 1 : 0;
+      const pixel = secondary ? 1 : 0;
       if (!s.tracked.has(pixel)) {
         new Image().src = s.musixmatch.pixels[pixel];
         s.tracked.add(pixel);
@@ -71,22 +96,23 @@ export function startLyrics(lang, playback) {
     original.textContent = text;
     translated.hidden = !secondary;
     translated.textContent = secondary || '';
-    toggle.setAttribute('aria-pressed', String(enabled && !s.error));
+    toggle.setAttribute('aria-pressed', String(showTranslation && !s.error));
   }
 
   async function translateAhead(s) {
-    if (!enabled || toggle.hidden || s.busy || s.error || s.musixmatch) return;
+    if (!s.language || s.language === target || s.busy || s.error || s.musixmatch || !s.remaining.size) return;
     s.busy = true;
     try {
       s.engine ||= await translator(s.language, target);
-      while (enabled && session === s) {
-        const start = Math.max(0, s.index);
-        const text = s.lines.slice(start, start + 6).map(row => row[1])
-          .find(value => value && !s.translations.has(value));
-        if (!text) break;
+      while (session === s && s.remaining.size) {
+        // Prioritize playback after a seek, then finish earlier lines for rewinds.
+        const next = s.lines.slice(Math.max(0, s.index), s.index + 7).find(row => s.remaining.has(row[1]));
+        const text = next?.[1] ?? s.remaining.values().next().value;
         const result = await s.engine.translate(text);
+        if (session !== s) break;
+        s.remaining.delete(text);
         s.translations.set(text, result.trim());
-        paint(s);
+        if (s.minimized && enabled && s.lines[s.index]?.[1] === text) paint(s);
       }
     } catch {
       s.error = unavailable;
@@ -114,12 +140,12 @@ export function startLyrics(lang, playback) {
       const data = await response.json();
       if (session !== s || data.key !== s.key || !data.lines?.length) return;
       s.lines = data.lines;
+      s.remaining = new Set(data.lines.map(row => row[1]).filter(Boolean));
       s.musixmatch = data.musixmatch;
       s.tracked = new Set();
       s.index = -2;
       s.language = data.language;
       original.lang = data.language || '';
-      toggle.hidden = !data.language || data.language === target;
       tick();
     } catch {
       if (s === session && !s.retried) {
@@ -145,12 +171,14 @@ export function startLyrics(lang, playback) {
     }
     if (!session?.lines.length) return;
     const next = lineAt(session.lines, state.position);
-    if (next === session.index) return;
+    if (next === session.index && session.minimized === state.minimized) return;
+    session.minimized = state.minimized;
     session.index = next;
     paint(session);
     translateAhead(session);
   }
   document.addEventListener('visibilitychange', tick);
+  document.addEventListener('hubviewchange', tick);
   setInterval(tick, 150);
   tick();
 }
