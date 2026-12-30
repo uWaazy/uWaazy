@@ -285,3 +285,44 @@ test('official two-song videos accept the exact second title and keep community 
     assert.equal((await officialVideos(song, 'My Love', [], lookup)).length, Number(expected));
   }
 });
+
+test('search recovers when community metadata lookup fails', async () => {
+  const recovered = { id: 'zyxwvutsrqp', start: 0, skips: [] };
+  const item = { ...metadata, id: recovered.id };
+  const result = await officialVideos(track, track.name, [candidate], async url => {
+    const request = new URL(url);
+    if (request.pathname.endsWith('/search')) return { items: [{ id: { videoId: recovered.id } }] };
+    if (request.searchParams.get('id') === candidate.id) return null;
+    return { items: [item] };
+  });
+  assert.deepEqual(result, [recovered]);
+});
+
+test('catalog credits, remasters and artist name changes require matching recordings', async () => {
+  const promotion = 'Album announcement. '.repeat(24);
+  for (const [title, description, accepted] of [
+    ['Test Artist - Test Song (Official Video Remastered)', '', true],
+    ['Test Song (Official Music Video) [4K UPGRADE] - Test Artist', '', true],
+    ['Test Artist - Test Song (Official Video) (4K Remaster)', '', true],
+    ['Test Artist - Test Song', promotion + 'Music video by Test Artist performing Test Song.', true],
+    ['Test Artist - Test Song', promotion + 'Music video by Young Test Artist performing Test Song.', true],
+    ['Test Artist - Test Song', promotion + 'Music video by Young Test Artist performing Another Song.', false],
+    ['Test Artist - Test Song (Official Audio)', promotion + 'Directors: Someone', false],
+    ['Test Artist - Test Song (Lyric Video) [4K UPGRADE]', '', false],
+    ['Test Artist - Test Song (Official Video) (Live)', '', false]
+  ]) {
+    const item = { ...metadata, snippet: { ...metadata.snippet, title, description }, contentDetails: { licensedContent: true } };
+    const result = await officialVideos(track, track.name, [candidate], async url =>
+      ({ items: url.includes('/videos?') ? [item] : [] }));
+    assert.equal(result.length, Number(accepted), title);
+  }
+});
+
+test('recovering the same video from search keeps the community intro and cuts', async () => {
+  let attempts = 0;
+  const result = await officialVideos(track, track.name, [candidate], async url => {
+    if (url.includes('/search?')) return { items: [{ id: { videoId: candidate.id } }] };
+    return ++attempts === 1 ? null : { items: [metadata] };
+  });
+  assert.deepEqual(result, [candidate]);
+});

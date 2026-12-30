@@ -545,8 +545,8 @@ let searchRetryAt = 0;
 async function videoJson(url, timeoutMs) {
   const query = new URL(url);
   if (!query.pathname.endsWith('/search')) return safeJson(url, timeoutMs);
-  const key = 'video-search:' + query.searchParams.get('q');
-  return withSharedCache(key, 7 * 86400e3, async () => {
+  const key = 'video-search-v2:' + query.searchParams.get('q');
+  return withSharedCache(key, 12 * 3600e3, async () => {
     if (Date.now() < searchRetryAt) return null;
     try {
       const data = await fetchJson(url, timeoutMs);
@@ -563,7 +563,7 @@ async function communityTimings(track) {
   if (!artists.length || !track.name) return [];
   const artist = artists[0];
   const spotifyId = track.externalIds?.spotify?.[0];
-  const key = 'official-v8:' + JSON.stringify([spotifyId, artists, track.name, track.durationMs]);
+  const key = 'official-v9:' + JSON.stringify([spotifyId, artists, track.name, track.durationMs]);
   if (videoRequests.has(key)) return videoRequests.get(key);
   const request = withCache('recent:' + key, 10e3, () => withSharedCache(key, 30 * 60e3, async () => {
     const cleanTitle = stripFeat(track.name);
