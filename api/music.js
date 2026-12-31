@@ -1,5 +1,5 @@
 import { hasRedis, rcmd } from '../lib/redis.js';
-import { officialVideos, words, correctionFor, recordingTitle } from '../lib/music-video.js';
+import { officialVideos, words, correctionFor, recordingTitle, orderArtists } from '../lib/music-video.js';
 import { channelLinks, excludeTopicChannels } from '../lib/artist-channels.js';
 
 const LASTFM_USER = (process.env.LASTFM_USER || process.env.LASTFM_USERNAME || 'WagnerSilva17').trim();
@@ -592,17 +592,18 @@ async function artistChannels(artist, cache = withSharedCache) {
 }
 
 export async function communityTimings(track, audit) {
-  const artists = track.artists?.map(a => a?.name).filter(Boolean) || [];
+  const orderedArtists = orderArtists(track.artists || [], track.name);
+  const artists = orderedArtists.map(a => a?.name).filter(Boolean);
   if (!artists.length || !track.name) return [];
   const artist = artists[0];
   const spotifyId = track.externalIds?.spotify?.[0];
   const manual = correctionFor(track);
   if (manual === null) { audit?.report({reason:'manual suppression'}); return []; }
-  const key = 'official-v11:' + JSON.stringify([spotifyId, artists, track.name, track.durationMs, manual]);
+  const key = 'official-v12:' + JSON.stringify([spotifyId, artists, track.name, track.durationMs, manual]);
   if (videoRequests.has(key)) return videoRequests.get(key);
   async function resolve() {
     const cleanTitle = recordingTitle(stripFeat(recordingTitle(track.name)));
-    const channels = Promise.all(track.artists.map(async artist => {
+    const channels = Promise.all(orderedArtists.map(async artist => {
       if (manual) return artist;
       const lookup = artistChannels(artist, audit?.cache).catch(() => artist);
       if (audit) return lookup;

@@ -432,3 +432,13 @@ test('excludeTopicChannels drops auto-generated Topic channels so official artis
   }));
   assert.deepEqual(filtered, [artistId]);
 });
+
+test('orderArtists puts primary artist before featured artist and accepts director credits and verified label IDs', async () => {
+  const { orderArtists } = await import('../lib/music-video.js');
+  const ordered = orderArtists([{ name: 'Drake' }, { name: 'The Game' }], '100 (feat. Drake)');
+  assert.deepEqual(ordered.map(a => a.name), ['The Game', 'Drake']);
+  const wshh = {
+    ...upload('WORLDSTARHIPHOP', 'Test Artist - Test Song (WSHH Exclusive - Official Music Video) (Dir. by Cole)', false, 'UC-yXuc1__OzjwpsJPlxYUCQ')
+  };
+  assert.deepEqual(await officialVideos(track, track.name, [candidate], fixtureLookup([wshh])), [candidate]);
+});
