@@ -1,6 +1,6 @@
 import { hasRedis, rcmd } from '../lib/redis.js';
 import { officialVideos, words, correctionFor, recordingTitle } from '../lib/music-video.js';
-import { channelLinks } from '../lib/artist-channels.js';
+import { channelLinks, excludeTopicChannels } from '../lib/artist-channels.js';
 
 const LASTFM_USER = (process.env.LASTFM_USER || process.env.LASTFM_USERNAME || 'WagnerSilva17').trim();
 const LASTFM_KEY = (process.env.LASTFM_API_KEY || '').trim();
@@ -576,11 +576,13 @@ async function artistChannels(artist, cache = withSharedCache) {
     });
   }
   if (!/^[a-zA-Z0-9]{22}$/.test(spotifyId)) return artist;
-  const key = 'mb-channels:' + spotifyId;
+  const key = 'mb-channels-v2:' + spotifyId;
   if (channelRetry.get(key) > Date.now()) return artist;
   if (!videoRequests.has(key)) {
-    const lookup = cache(key, 60 * 86400e3, () => channelLinks(spotifyId, safeJson))
-      .finally(() => videoRequests.delete(key));
+    const lookup = cache(key, 60 * 86400e3, async () => {
+      const ids = await channelLinks(spotifyId, safeJson);
+      return ids ? excludeTopicChannels(ids, safeJson) : null;
+    }).finally(() => videoRequests.delete(key));
     videoRequests.set(key, lookup);
   }
   const channelIds = await videoRequests.get(key);
@@ -596,7 +598,7 @@ export async function communityTimings(track, audit) {
   const spotifyId = track.externalIds?.spotify?.[0];
   const manual = correctionFor(track);
   if (manual === null) { audit?.report({reason:'manual suppression'}); return []; }
-  const key = 'official-v10:' + JSON.stringify([spotifyId, artists, track.name, track.durationMs, manual]);
+  const key = 'official-v11:' + JSON.stringify([spotifyId, artists, track.name, track.durationMs, manual]);
   if (videoRequests.has(key)) return videoRequests.get(key);
   async function resolve() {
     const cleanTitle = recordingTitle(stripFeat(recordingTitle(track.name)));

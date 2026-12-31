@@ -1005,6 +1005,7 @@ function setYtClip(timing, manual = false) {
         modestbranding: 1,
         rel: 0,
         playsinline: 1,
+        cc_load_policy: 0,
         iv_load_policy: 3,
         start: Math.max(0, startSec),
         origin: location.origin
@@ -1015,6 +1016,10 @@ function setYtClip(timing, manual = false) {
           yt.ready = true;
           $('clip-audio').disabled = false;
           $('clip-volume').disabled = false;
+          try {
+            e.target.unloadModule?.('captions');
+            e.target.unloadModule?.('cc');
+          } catch {}
           try {
             e.target.mute();
             e.target.setVolume?.(clipVolume());
@@ -1037,6 +1042,10 @@ function setYtClip(timing, manual = false) {
           }
           if (e.data === 2 || e.data === -1) yt.wrap.classList.remove('on');
           if (e.data === 1) {
+            try {
+              e.target.unloadModule?.('captions');
+              e.target.unloadModule?.('cc');
+            } catch {}
             if (!yt.hasPlayed) applyClipAudio();
             yt.hasPlayed = true;
             clearTimeout(yt.timeout);
@@ -2530,7 +2539,8 @@ startLyrics(LANG,()=>{
   if(CFG.demo || !NP.key || !musicLive() || !current?.durationMs || !current.sampledAt)return null;
   const musicMs=trackPosition(current);
   if(musicMs>=current.durationMs)return null;
-  return {key:NP.key,position:lyricPosition(yt,musicMs),minimized:document.body.classList.contains('video-only')};
+  const minimized=document.body.classList.contains('video-only');
+  return {key:NP.key,position:minimized?lyricPosition(yt,musicMs):musicMs,minimized};
 });
 </script>
 </body>

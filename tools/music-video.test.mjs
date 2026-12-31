@@ -1,4 +1,4 @@
-﻿import assert from 'node:assert/strict';
+import assert from 'node:assert/strict';
 import test from 'node:test';
 import { officialVideos } from '../lib/music-video.js';
 
@@ -420,4 +420,15 @@ test('MusicBrainz follows the exact Spotify resource and throttles artist URLs',
   });
   assert.deepEqual(await channelLinks(id,()=>assert.fail()),[artistId]);
   assert.ok(calls[1]-calls[0]>=1000);
+});
+
+test('excludeTopicChannels drops auto-generated Topic channels so official artist channels are not blocked', async () => {
+  const { excludeTopicChannels } = await import('../lib/artist-channels.js');
+  const filtered = await excludeTopicChannels([foreignId, artistId], async () => ({
+    items: [
+      { id: foreignId, snippet: { title: 'Test Artist - Topic' } },
+      { id: artistId, snippet: { title: 'Test Artist' } }
+    ]
+  }));
+  assert.deepEqual(filtered, [artistId]);
 });
