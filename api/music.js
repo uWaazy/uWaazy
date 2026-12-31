@@ -1,5 +1,6 @@
-import { rcmd } from '../lib/redis.js';
-import { officialVideos, words } from '../lib/music-video.js';
+import { hasRedis, rcmd } from '../lib/redis.js';
+import { officialVideos, words, correctionFor, recordingTitle } from '../lib/music-video.js';
+import { channelLinks } from '../lib/artist-channels.js';
 
 const LASTFM_USER = (process.env.LASTFM_USER || process.env.LASTFM_USERNAME || 'WagnerSilva17').trim();
 const LASTFM_KEY = (process.env.LASTFM_API_KEY || '').trim();
@@ -207,7 +208,7 @@ async function spotifyPlayback() {
     return { sampledAt, source: 'spotify', item: {
       isPlaying: data.is_playing, progressMs: data.progress_ms,
       track: {
-        name: song.name, artists: song.artists.map(a => ({ name: a.name })),
+        name: song.name, artists: song.artists.map(a => ({ name: a.name, spotifyId: a.id })),
         albums: [{ name: song.album?.name, image: song.album?.images?.[1]?.url || song.album?.images?.[0]?.url }],
         durationMs: song.duration_ms, externalIds: { spotify: [song.id] }, isrc: song.external_ids?.isrc
       }
@@ -545,28 +546,69 @@ let searchRetryAt = 0;
 async function videoJson(url, timeoutMs) {
   const query = new URL(url);
   if (!query.pathname.endsWith('/search')) return safeJson(url, timeoutMs);
-  const key = 'video-search-v2:' + query.searchParams.get('q');
-  return withSharedCache(key, 12 * 3600e3, async () => {
+  const key = 'video-search-v3:' + words(query.searchParams.get('q'));
+  if (videoRequests.has(key)) return videoRequests.get(key);
+  const pending = withSharedCache(key, 14 * 86400e3, async () => {
     if (Date.now() < searchRetryAt) return null;
+    if (hasRedis()) {
+      const lock = await rcmd(['SET', 'hub:search-lock:' + key, '1', 'NX', 'EX', 60]);
+      if (lock && !lock[0]) return null;
+    }
     try {
       const data = await fetchJson(url, timeoutMs);
       return { items: data.items?.slice(0, 50) };
     } catch (error) {
-      if (error.message === 'HTTP 429') searchRetryAt = Date.now() + 60000;
+      if (['HTTP 429','HTTP 403'].includes(error.message)) searchRetryAt = Date.now() + 60000;
       return null;
     }
-  }, data => Array.isArray(data?.items) && data.items.length > 0);
+  }, data => Array.isArray(data?.items)).finally(() => videoRequests.delete(key));
+  videoRequests.set(key, pending);
+  return pending;
 }
 
-async function communityTimings(track) {
+const channelRetry = new Map();
+async function artistChannels(artist, cache = withSharedCache) {
+  let spotifyId = artist.spotifyId || artist.externalIds?.spotify?.[0];
+  if (!spotifyId && /^\d+$/.test(artist.id)) {
+    spotifyId = await cache('sf-artist:' + artist.id, 90 * 86400e3, async () => {
+      const data = await safeJson(STATSFM_BASE + '/artists/' + artist.id, 2000);
+      return data?.item?.externalIds?.spotify?.[0] || null;
+    });
+  }
+  if (!/^[a-zA-Z0-9]{22}$/.test(spotifyId)) return artist;
+  const key = 'mb-channels:' + spotifyId;
+  if (channelRetry.get(key) > Date.now()) return artist;
+  if (!videoRequests.has(key)) {
+    const lookup = cache(key, 60 * 86400e3, () => channelLinks(spotifyId, safeJson))
+      .finally(() => videoRequests.delete(key));
+    videoRequests.set(key, lookup);
+  }
+  const channelIds = await videoRequests.get(key);
+  if (!channelIds) channelRetry.set(key, Date.now() + 60000);
+  else channelRetry.delete(key);
+  return { ...artist, spotifyId, channelIds: channelIds || [] };
+}
+
+export async function communityTimings(track, audit) {
   const artists = track.artists?.map(a => a?.name).filter(Boolean) || [];
   if (!artists.length || !track.name) return [];
   const artist = artists[0];
   const spotifyId = track.externalIds?.spotify?.[0];
-  const key = 'official-v9:' + JSON.stringify([spotifyId, artists, track.name, track.durationMs]);
+  const manual = correctionFor(track);
+  if (manual === null) { audit?.report({reason:'manual suppression'}); return []; }
+  const key = 'official-v10:' + JSON.stringify([spotifyId, artists, track.name, track.durationMs, manual]);
   if (videoRequests.has(key)) return videoRequests.get(key);
-  const request = withCache('recent:' + key, 10e3, () => withSharedCache(key, 30 * 60e3, async () => {
-    const cleanTitle = stripFeat(track.name);
+  async function resolve() {
+    const cleanTitle = recordingTitle(stripFeat(recordingTitle(track.name)));
+    const channels = Promise.all(track.artists.map(async artist => {
+      if (manual) return artist;
+      const lookup = artistChannels(artist, audit?.cache).catch(() => artist);
+      if (audit) return lookup;
+      let timer;
+      const timeout = new Promise(done => { timer = setTimeout(() => done(artist), 5200); });
+      try { return await Promise.race([lookup, timeout]); }
+      finally { clearTimeout(timer); }
+    }));
     const queries = [...new Set([
       `artist:"${artist}" track:"${track.name}"`,
       ...artists.slice(0, 3).map(name => `artist:"${name}" track:"${cleanTitle}"`),
@@ -581,7 +623,7 @@ async function communityTimings(track) {
     }));
     for (const results of searches) {
       const matches = (results?.data || []).filter(row => {
-        const titleOk = words(stripFeat(row.title)) === words(cleanTitle);
+        const titleOk = words(recordingTitle(stripFeat(row.title))) === words(cleanTitle);
         const artistOk = artists.some(name => sameText(row.artist?.name, name));
         return titleOk && artistOk && Math.abs(row.duration * 1000 - track.durationMs) < 3500 && /^[A-Z]{2}[A-Z0-9]{3}\d{7}$/.test(row.isrc);
       });
@@ -632,8 +674,12 @@ async function communityTimings(track) {
       return true;
     });
     const candidates = merged.slice(0, 20).map(({ id, start, skips }) => ({ id, start, skips }));
-    return officialVideos(track, cleanTitle, candidates, videoJson, communityIds);
-  }, videos => Array.isArray(videos) && videos.length > 0)).finally(() => videoRequests.delete(key));
+    const enriched = { ...track, artists: await channels };
+    return officialVideos(enriched, cleanTitle, candidates, audit?.getJson || videoJson, communityIds, audit?.report);
+  }
+  if (audit) return resolve();
+  const request = withCache('recent:' + key, 10e3, () => withSharedCache(key, 30 * 60e3, resolve,
+    videos => Array.isArray(videos) && videos.length > 0)).finally(() => videoRequests.delete(key));
   videoRequests.set(key, request);
   return request;
 }

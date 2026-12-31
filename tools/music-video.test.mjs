@@ -326,3 +326,98 @@ test('recovering the same video from search keeps the community intro and cuts',
   });
   assert.deepEqual(result, [candidate]);
 });
+
+const artistId = 'UC' + 'A'.repeat(22);
+const foreignId = 'UC' + 'B'.repeat(22);
+function upload(channelTitle, title = metadata.snippet.title, licensedContent = true, channelId = foreignId) {
+  return { ...metadata, snippet: { ...metadata.snippet, title, channelTitle, channelId,
+    description: 'Official music video for Test Song by Test Artist. Directed by Example.' },
+    contentDetails: { ...metadata.contentDetails, licensedContent } };
+}
+function fixtureLookup(items, search = []) {
+  return async url => {
+    const request = new URL(url);
+    if (request.pathname.endsWith('/search')) return { items: search.map(videoId => ({ id: { videoId } })) };
+    const ids = request.searchParams.get('id').split(',');
+    return { items: items.filter(item => ids.includes(item.id)) };
+  };
+}
+
+test('a third party community video cannot preempt an artist upload', async () => {
+  const artist = { ...upload('Test Artist', undefined, true, artistId), id:'12345678901' };
+  const list = await officialVideos(track, track.name, [candidate],
+    fixtureLookup([upload('Example Records'),artist],[artist.id]), new Set([candidate.id]));
+  assert.deepEqual(list[0], {id:artist.id,start:0,skips:[]});
+});
+for (const name of ['Test Artist Brasil','TestArtistFans']) {
+  test('reject regional fan channel ' + name, async () => {
+    assert.deepEqual(await officialVideos(track, track.name, [candidate], fixtureLookup([upload(name)]), new Set([candidate.id])), []);
+  });
+}
+test('reject unlicensed copy of official description', async () => {
+  assert.deepEqual(await officialVideos(track, track.name, [candidate], fixtureLookup([upload('Archive',undefined,false)]),new Set([candidate.id])),[]);
+});
+for (const suffix of [' - 2011 Remaster',' - Radio Edit']) {
+  test('match recording suffix' + suffix, async () => {
+    assert.deepEqual(await officialVideos(track,track.name+suffix,[candidate],fixtureLookup([metadata])),[candidate]);
+  });
+}
+for (const suffix of [' | Álbum',' (Example Records)']) {
+  test('match official title suffix'+suffix, async () => {
+    const item = upload('Example Records', metadata.snippet.title + suffix);
+    assert.deepEqual(await officialVideos(track,track.name,[candidate],fixtureLookup([item])),[candidate]);
+  });
+}
+for (const alias of ['테스트','テスト','测试']) {
+  test('bilingual artist credit '+alias, async () => {
+    const item = upload('Test Artist','Test Artist ('+alias+') - Test Song (Official Video)');
+    assert.deepEqual(await officialVideos(track,track.name,[candidate],fixtureLookup([item])),[candidate]);
+  });
+}
+
+test('verified channel wins under a different name, conflicting impersonator is excluded', async () => {
+  const artist = { name: 'Test Artist', channelIds: [artistId] };
+  const actual = { ...upload('Artist Studio', undefined, true, artistId), id:'12345678901' };
+  const result = await officialVideos({ ...track, artists:[artist] },track.name,[candidate],
+    fixtureLookup([upload('Test Artist'),actual],[actual.id]),new Set([candidate.id]));
+  assert.deepEqual(result,[{id:actual.id,start:0,skips:[]}]);
+});
+
+test('manual suppression and replacement do not consume searches or leak timings', async t => {
+  const { corrections } = await import('../lib/clip-corrections.js');
+  const key = 'test artist - test song';
+  t.after(()=>corrections.delete(key));
+  corrections.set(key,null);
+  assert.deepEqual(await officialVideos(track,track.name,[candidate],()=>assert.fail()),[]);
+  const alternate = { ...metadata,id:'12345678901' };
+  corrections.set(key,alternate.id);
+  const result = await officialVideos(track,track.name,[candidate],async url=>{
+    assert.ok(url.includes('/videos?'));
+    return {items:[alternate]};
+  });
+  assert.deepEqual(result,[{id:alternate.id,start:0,skips:[]}]);
+  corrections.set(key,candidate.id);
+  assert.deepEqual(await officialVideos(track,track.name,[candidate],fixtureLookup([metadata])),[candidate]);
+});
+
+test('MusicBrainz follows the exact Spotify resource and throttles artist URLs', async t => {
+  const { channelLinks } = await import('../lib/artist-channels.js');
+  const calls = [];
+  const id = 'a'.repeat(22);
+  t.mock.method(globalThis,'fetch',async (url,opts)=>{
+    calls.push(Date.now());
+    assert.match(opts.headers['User-Agent'],/github.com/);
+    if (url.includes('/url?')) {
+      assert.equal(new URL(url).searchParams.get('resource'),'https://open.spotify.com/artist/'+id);
+      return Response.json({relations:[{artist:{id:'mbid'}}]});
+    }
+    assert.match(url,/artist\/mbid/);
+    return Response.json({relations:[
+      {url:{resource:'https://www.youtube.com/channel/'+artistId}},
+      {ended:true,url:{resource:'https://youtube.com/channel/'+foreignId}},
+      {url:{resource:'https://example.org/channel/'+foreignId}}
+    ]});
+  });
+  assert.deepEqual(await channelLinks(id,()=>assert.fail()),[artistId]);
+  assert.ok(calls[1]-calls[0]>=1000);
+});
